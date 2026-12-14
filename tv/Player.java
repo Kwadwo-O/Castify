@@ -93,7 +93,10 @@ public class Player extends Activity implements NsdManager.DiscoveryListener {
     public void onStartDiscoveryFailed(String type,int error) {}
     public void onStopDiscoveryFailed(String type,int error) {}
     public void onServiceLost(NsdServiceInfo info) {
-        runOnUiThread(() -> phones.removeView(phones.findViewWithTag(info.getServiceName())));
+        runOnUiThread(() -> {
+            View found = phones.findViewWithTag(info.getServiceName());
+            if (found != null) phones.removeView(found);
+        });
     }
     public void onServiceFound(NsdServiceInfo info) {
         getSystemService(NsdManager.class).resolveService(info,new NsdManager.ResolveListener() {
@@ -172,7 +175,8 @@ public class Player extends Activity implements NsdManager.DiscoveryListener {
             runOnUiThread(() -> {
                 if (session != generation) return;
                 generation++;
-                setContentView((View)connect.getParent());
+                View fields = (View)connect.getParent();
+                if (fields.getParent() == null) setContentView(fields);
                 status.setText(notice);
                 connect.setEnabled(true);
                 pin.setText("");

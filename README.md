@@ -4,10 +4,10 @@ Castify is a Pixel screen-casting app that sends the phone display directly over
 
 ## Downloads
 
-Install the APK that matches your setup from [`releases/`](releases/).
+For browser-free casting, install both apps from the [v1.1 release](https://github.com/Kwadwo-O/Castify/releases/tag/v1.1). Web Cast only needs the phone app.
 
-- [`Castify.apk`](releases/Castify.apk) is the Pixel sender.
-- [`Castify-TV.apk`](releases/Castify-TV.apk) is the native Android TV / Google TV receiver.
+- [Download Castify for Pixel](https://github.com/Kwadwo-O/Castify/releases/download/v1.1/Castify.apk) · Android 14 or later
+- [Download Castify TV](https://github.com/Kwadwo-O/Castify/releases/download/v1.1/Castify-TV.apk) · Android TV or Google TV 8 or later
 
 The Web Cast option remains available for TVs that cannot install Castify TV. It runs a small local receiver on the Pixel and uses the TV browser as an optional fallback.
 
@@ -15,9 +15,10 @@ The Web Cast option remains available for TVs that cannot install Castify TV. It
 
 1. Install `Castify-TV.apk` on an Android TV or Google TV.
 2. Put the Pixel and TV on the same Wi-Fi network.
-3. Open Castify on the Pixel and choose `Cast to TV`.
+3. Open Castify on the Pixel. Enable `Share app audio` if wanted, choose `Cast to TV`, and approve Android’s screen-sharing prompt.
 4. Open Castify TV and select the discovered Pixel, or enter its local IP address.
-5. Enter the six-digit code shown by Castify.
+5. Check that the IP address matches the one on your phone. Enter the six-digit code within five minutes.
+6. Tap `Stop sharing` on the Pixel when finished.
 
 Castify TV discovers the sender with mDNS and receives frames over a local HTTP connection. The native receiver does not open a browser. The TV app keeps the display awake during a session.
 
@@ -27,14 +28,22 @@ Tap `Web Cast` in Castify when the TV cannot install an Android app. Open the di
 
 ## Audio
 
-Castify can capture supported media and game playback audio through Android's playback-capture API. Enable `Share app audio` before starting a session. Android may block capture for apps that disable playback capture or use protected media. Castify does not upload or save microphone recordings.
+Android asks for microphone permission to capture playback. Castify captures supported app and game audio only. It leaves the microphone off. Playback audio may include media from other apps even when you share a single app window.
 
 ## Compatibility
 
 - Pixel sender requires Android 14 or newer in this build.
 - Castify TV targets Android TV and Google TV devices running Android 8 or newer.
 - Native Android TV casting is a Castify protocol and does not make Castify compatible with Miracast, Samsung Smart View, or Xiaomi Cast receivers.
-- Miracast and vendor receiver support requires receiver-specific protocols and permissions that are not exposed as a general-purpose app API on current Pixel builds.
+
+## Troubleshooting
+
+| Symptom | What to try |
+| --- | --- |
+| Phone missing on TV | Enter the phone’s displayed IPv4 address manually. Guest Wi-Fi can block connections between devices. |
+| Code rejected or session expired | Stop sharing and start again for a fresh code. Only one receiver can pair per session. |
+| Black picture or missing audio | Try an unprotected local video. Some apps block screen or audio capture. For Web Cast, the TV browser also needs Web Audio support. |
+| Picture lags | Move closer to the router. This build sends JPEG frames at up to about 10 fps, so fast motion can look choppy. |
 
 ## Privacy and network security
 
