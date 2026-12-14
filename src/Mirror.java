@@ -10,13 +10,15 @@ import android.net.*;
 import android.net.nsd.*;
 import android.os.*;
 import android.view.WindowManager;
-import android.view.KeyEvent;
 import android.widget.Toast;
 import java.io.*;
 import java.net.*;
 
 public class Mirror extends Service {
     static volatile Receiver active;
+    static volatile String failure;
+    private ScreenEncoder encoder;
+    private Thread handoff;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final HandlerThread worker = new HandlerThread("Castify frames");
     private MediaProjection projection;
@@ -64,32 +66,41 @@ public class Mirror extends Service {
             if (address == null) throw new IOException();
             receiver = new Receiver(address, intent.getBooleanExtra("web",false) ? page.readAllBytes() : null);
             receiver.selected = intent.getStringExtra("selected");
-            receiver.mediaCommand = action -> main.post(() -> {
-                if (active != receiver || !receiver.controls || !receiver.streaming()) return;
-                AudioManager sound = getSystemService(AudioManager.class);
-                if (action.equals("up") || action.equals("down")) {
-                    sound.adjustStreamVolume(AudioManager.STREAM_MUSIC,action.equals("up") ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,0);
-                } else {
-                    int code = action.equals("play") ? KeyEvent.KEYCODE_MEDIA_PLAY : KeyEvent.KEYCODE_MEDIA_PAUSE;
-                    sound.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,code));
-                    sound.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,code));
-                }
-            });
+            failure = null;
+            receiver.liveTv = intent.hasExtra("transport");
             worker.start();
             projection = getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,
                     intent.getParcelableExtra("consent", Intent.class));
             projection.registerCallback(new MediaProjection.Callback() {
                 public void onStop() { stopSelf(); }
                 public void onCapturedContentResize(int width, int height) {
-                    if (active == receiver && width > 0 && height > 0) resize(width, height);
+                    if (active == receiver && !receiver.liveTv && width > 0 && height > 0) resize(width, height);
                 }
             }, main);
-            Rect bounds = getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
-            resize(bounds.width(), bounds.height());
-            if (intent.getBooleanExtra("audio",false)) startAudio();
             active = receiver;
-            receiver.start(this::stopSelf);
-            if (!receiver.web) advertise();
+            if (receiver.liveTv) {
+                encoder = new ScreenEncoder(receiver,() -> fail("Screen encoding stopped."));
+                display = projection.createVirtualDisplay("Castify",ScreenEncoder.WIDTH,ScreenEncoder.HEIGHT,
+                        getResources().getDisplayMetrics().densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                        encoder.start(new Handler(worker.getLooper())),null,main);
+                if (display == null) throw new IOException();
+                receiver.start(this::stopSelf);
+                handoff = new Thread(() -> {
+                    try {
+                        TvProtocol.mirror(receiver.selected,intent.getStringExtra("transport"),
+                                intent.getStringExtra("service"),receiver.streamUrl());
+                    } catch (Exception error) {
+                        fail("The TV couldn’t start the live stream. Check Content Sharing and live MPEG-TS support.");
+                    }
+                },"Castify DLNA");
+                handoff.start();
+            } else {
+                Rect bounds = getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
+                resize(bounds.width(),bounds.height());
+                if (intent.getBooleanExtra("audio",false)) startAudio();
+                receiver.start(this::stopSelf);
+                if (!receiver.web) advertise();
+            }
             monitor();
         } catch (IOException | RuntimeException error) {
             android.util.Log.e("Castify", "Sharing unavailable", error);
@@ -97,6 +108,14 @@ public class Mirror extends Service {
             stopSelf();
         }
         return START_NOT_STICKY;
+    }
+
+    private void fail(String message) {
+        main.post(() -> {
+            if (active != receiver) return;
+            failure = message;
+            stopSelf();
+        });
     }
 
     private void advertise() {
@@ -155,7 +174,8 @@ public class Mirror extends Service {
 
     private void monitor() {
         long idle = (System.nanoTime() - receiver.lastRequest) / 1000000000L;
-        if (!address.equals(wifi(this)) || idle > (receiver.paired ? 20 : 300)) {
+        if (!address.equals(wifi(this)) || idle > (receiver.paired || receiver.liveTv ? 20 : 300)) {
+            if (receiver.liveTv) failure = "The TV stopped receiving the stream. Check Wi-Fi and live MPEG-TS support.";
             stopSelf();
             return;
         }
@@ -216,6 +236,7 @@ public class Mirror extends Service {
 
     public void onDestroy() {
         active = null;
+        if (handoff != null) handoff.interrupt();
         main.removeCallbacksAndMessages(null);
         if (receiver != null) receiver.close();
         if (registration != null) {
@@ -225,6 +246,7 @@ public class Mirror extends Service {
         if (display != null) display.release();
         if (projection != null) projection.stop();
         if (reader != null) new Handler(worker.getLooper()).post(reader::close);
+        if (encoder != null) new Handler(worker.getLooper()).post(encoder::close);
         worker.quitSafely();
         super.onDestroy();
     }

@@ -15,18 +15,49 @@ final class Receiver implements Closeable {
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private final byte[] page;
     final boolean web;
-    volatile boolean audio, controls;
-    java.util.function.Consumer<String> mediaCommand;
-    private long lastCommand;
+    volatile boolean audio, liveTv;
+    private final Set<Viewer> viewers = ConcurrentHashMap.newKeySet();
 
-    private synchronized boolean control(String action) {
-        long now = System.nanoTime();
-        if (!controls || !streaming() || listener.isClosed() || now - lastCommand < 300000000L) return false;
-        if (!Set.of("play", "pause", "up", "down").contains(action)) return false;
-        lastCommand = now;
-        mediaCommand.accept(action);
-        return true;
+    private static final class Viewer {
+        final BlockingQueue<byte[]> frames = new ArrayBlockingQueue<>(32);
+        boolean waiting = true;
     }
+
+    String streamUrl() { return address + path + ".ts"; }
+
+    void sendVideo(byte[] frame, boolean key) {
+        for (Viewer viewer : viewers) {
+            if (viewer.waiting && !key) continue;
+            viewer.waiting = false;
+            if (!viewer.frames.offer(frame)) {
+                viewer.frames.clear();
+                viewer.waiting = true;
+            }
+        }
+    }
+
+    private void stream(Socket socket, String request) throws IOException, InterruptedException {
+        String target = path + ".ts HTTP/";
+        boolean head = request.startsWith("HEAD " + target);
+        if (!socket.getInetAddress().getHostAddress().equals(selected) || (!head && !request.startsWith("GET " + target))) return;
+        OutputStream output = socket.getOutputStream();
+        output.write(("HTTP/1.1 200 OK\r\nContent-Type: video/mpeg\r\nConnection: close\r\n"
+                + "Cache-Control: no-store\r\ntransferMode.dlna.org: Streaming\r\n"
+                + "contentFeatures.dlna.org: DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n\r\n").getBytes(US_ASCII));
+        if (head) return;
+        Viewer viewer = new Viewer();
+        viewers.add(viewer);
+        try {
+            while (!listener.isClosed()) {
+                byte[] data = viewer.frames.poll(5,TimeUnit.SECONDS);
+                if (data == null) return;
+                output.write(data);
+                paired = true;
+                sent = lastRequest = System.nanoTime();
+            }
+        } finally { viewers.remove(viewer); }
+    }
+
     final BlockingQueue<byte[]> samples = new ArrayBlockingQueue<>(4);
     private volatile InetAddress peer;
     volatile String selected;
@@ -92,6 +123,10 @@ final class Receiver implements Closeable {
                 tail = (tail << 8) | next;
             }
             String request = headers.substring(0, headers.indexOf("\r\n"));
+            if (liveTv) {
+                stream(socket,request);
+                return;
+            }
             String status = "200 OK";
             String type = "text/plain";
             byte[] body;
@@ -102,10 +137,6 @@ final class Receiver implements Closeable {
                 byte[] digits = new byte[6];
                 new DataInputStream(input).readFully(digits);
                 body = pair(new String(digits, US_ASCII), socket.getInetAddress()).getBytes(UTF_8);
-            } else if (web && paired && socket.getInetAddress().equals(peer) && request.startsWith("POST " + path + "/control/")) {
-                String action = request.substring(("POST " + path + "/control/").length()).split(" ",2)[0];
-                if (!control(action)) status = "403 Forbidden";
-                body = new byte[0];
             } else if (paired && socket.getInetAddress().equals(peer) && request.startsWith("GET " + path + "/audio?")) {
                 type = "application/octet-stream";
                 body = audio ? samples.poll(600, TimeUnit.MILLISECONDS) : null;
@@ -145,7 +176,10 @@ final class Receiver implements Closeable {
         for (Socket client : clients) {
             try { client.close(); } catch (IOException ignored) {}
         }
-        controls = false;
+        for (Viewer viewer : viewers) {
+            viewer.frames.clear();
+            viewer.frames.offer(new byte[0]);
+        }
         frame = null;
         audio = false;
         samples.clear();

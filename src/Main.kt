@@ -28,7 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 class Main : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("appearance", MODE_PRIVATE) }
@@ -47,13 +46,17 @@ class Main : ComponentActivity() {
         }
     }
     private fun consent() = capture.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
-    private fun start(web:Boolean,host:String?=null) {
+    private fun start(web:Boolean,tv:TvDevice?=null) {
         pending = Bundle().apply {
             putBoolean("web",web)
-            putBoolean("audio",audio)
-            putString("selected",host)
+            putBoolean("audio",audio && tv == null)
+            if (tv != null) {
+                putString("selected",tv.host)
+                putString("transport",tv.transport.toString())
+                putString("service",tv.serviceType)
+            }
         }
-        if (audio && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
+        if (tv == null && audio && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
             permission.launch(android.Manifest.permission.RECORD_AUDIO) else consent()
     }
     override fun onSaveInstanceState(outState:Bundle) {
@@ -136,6 +139,8 @@ class Main : ComponentActivity() {
     }
 
     @Composable private fun Home() {
+        val controller = remember { TvController(this) { start(false,it) } }
+        DisposableEffect(controller) { onDispose { controller.close() } }
         var session by remember { mutableStateOf(Mirror.active) }
         var status by remember { mutableStateOf("") }
         var wifi by remember { mutableStateOf<String?>(null) }
@@ -145,11 +150,12 @@ class Main : ComponentActivity() {
                 session = Mirror.active
                 status = session?.let { current -> when {
                     current.streaming() -> "Sending picture"
+                    current.liveTv -> "Waiting for your TV"
                     current.paired -> "Waiting for video"
                     current.opened -> "Enter the code"
                     current.web -> "Open the web page"
                     else -> "Pair your TV"
-                }} ?: ""
+                }} ?: Mirror.failure.orEmpty()
                 delay(650)
             }
         }
@@ -158,6 +164,7 @@ class Main : ComponentActivity() {
             Heading(status)
             CardBlock {
                 when {
+                    current.liveTv -> Text("Screen only  ·  "+current.selected)
                     current.paired -> Text(if (current.audio) "Screen and app audio" else "Screen only")
                     else -> {
                         Text(if (current.web) "Enter this address in the browser" else "Select your Pixel in Castify TV")
@@ -166,72 +173,50 @@ class Main : ComponentActivity() {
                     }
                 }
             }
-            if (current.web && current.paired) {
-                var controls by remember(current) { mutableStateOf(current.controls) }
-                Toggle("Browser media controls",controls) { controls=it; current.controls=it }
-                Text("Allow this browser to play, pause and change phone media volume for this session.")
-            }
-            Button(onClick={stopService(Intent(this,Mirror::class.java))},modifier=Modifier.fillMaxWidth().heightIn(min=60.dp)) { Text("Stop sharing") }
+            Button(onClick={controller.stopScreenStream()},modifier=Modifier.fillMaxWidth().heightIn(min=60.dp)) { Text("Stop sharing") }
             return
         }
+        Heading("Mirror your screen")
+        if (status.isNotEmpty()) Text(status,color=MaterialTheme.colorScheme.error)
+        SystemMirror(controller)
         if (wifi == null) {
             Heading("Connect to Wi-Fi")
-            Mirroring(remember { TvController(this) })
             Button(onClick={startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))}) { Text("Wi-Fi settings") }
             return
         }
-        val controller = remember { TvController(this) }
         val devices by controller.devices.collectAsState()
         val scanning by controller.scanning.collectAsState()
         val error by controller.discoveryError.collectAsState()
-        var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-        val selected = devices.find { it.host == chosen }
-        DisposableEffect(controller) { onDispose { controller.close() } }
         DisposableEffect(wifi,resumed) {
-            if (resumed) controller.startDiscovery()
+            if (resumed) controller.discoverTvs()
             onDispose { controller.stopDiscovery() }
         }
-        if (selected != null) {
-            BackHandler { chosen = null }
-            TextButton(onClick={chosen=null}) { Text("All devices") }
-            Heading(selected.friendlyName)
-            Text(listOf(selected.manufacturer,selected.model,selected.host).filter { it.isNotBlank() }.joinToString("  ·  "))
-            key(selected.host) { Remote(controller,selected) }
-            if (selected.castify) {
-                Toggle("Share app audio",audio) { audio=it }
-                Button(onClick={start(false,selected.host)}) { Text("Share screen with Castify TV") }
-            }
-            Mirroring(controller)
-            return
-        }
-        Heading("Choose a TV")
         CardBlock {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Text("Nearby devices",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                Text("Mirror over Wi-Fi",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                 if (scanning) LoadingIndicator(Modifier.size(36.dp))
-                IconButton(onClick={controller.startDiscovery()}) { Icon(Icons.Default.Refresh,"Refresh devices") }
+                IconButton(onClick={controller.discoverTvs()}) { Icon(Icons.Default.Refresh,"Refresh devices") }
             }
+            Text("Tap a TV to share your screen without a TV app or browser. Requires live DLNA video. No audio.")
             if (devices.isEmpty()) Text(if (scanning) "Looking on Wi-Fi…" else error?.message ?: "Enable Content Sharing on your TV and refresh.")
             devices.forEach { device ->
-                Surface(onClick={ chosen=device.host },modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),
+                Surface(onClick={ controller.startScreenStream(device) },modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),
                     color=MaterialTheme.colorScheme.primaryContainer) {
                     Column(Modifier.padding(18.dp)) {
                         Text(device.friendlyName,style=MaterialTheme.typography.titleLarge)
-                        Text(listOfNotNull(if (device.transport!=null) "DLNA" else null,
-                            if (device.applicationUrl!=null) "DIAL" else null,
-                            if (device.castify) "Castify TV" else null,
-                            if (device.airplay) "AirPlay detected" else null,device.host).joinToString("  ·  "))
+                        Text("DLNA  ·  "+device.host)
                     }
                 }
             }
         }
-        Mirroring(controller)
+        var more by rememberSaveable { mutableStateOf(false) }
+        TextButton(onClick={ more = !more }) { Text(if (more) "Hide other options" else "More mirroring options") }
+        if (!more) return
         Toggle("Share app audio",audio) { audio=it }
         if (audio) Text("Supported apps only. Android asks for mic permission to capture playback.")
-        Text("Other connections",style=MaterialTheme.typography.titleMedium)
         FilledTonalButton(onClick={start(false)},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) { Text("Pair with Castify TV app") }
         OutlinedButton(onClick={start(true)},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) { Text("Web Cast") }
-        Text("Use trusted Wi-Fi. Local streams and browser controls are unencrypted.",style=MaterialTheme.typography.bodySmall)
+        Text("Use trusted Wi-Fi. Local streams are unencrypted.",style=MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -266,81 +251,16 @@ class Main : ComponentActivity() {
     }
 }
 
-@Composable private fun Mirroring(controller:TvController) {
-    var message by remember { mutableStateOf("") }
-    Button(onClick={
-        message=when (controller.openScreenMirroring()) {
-            TvController.Picker.UNAVAILABLE -> "Wireless display settings unavailable."
-            TvController.Picker.GENERAL_SETTINGS -> "Look for Cast in system settings."
-            else -> ""
+@Composable private fun SystemMirror(controller:TvController) {
+    var picker by remember { mutableStateOf(controller.availablePicker()) }
+    if (picker != TvController.Picker.UNAVAILABLE) {
+        Button(onClick={ picker=controller.openSystemMirroring() },modifier=Modifier.fillMaxWidth().heightIn(min=56.dp)) {
+            Text(if (picker==TvController.Picker.CAST_SETTINGS) "Open Android Cast" else "Open wireless display")
         }
-    },modifier=Modifier.fillMaxWidth().heightIn(min=56.dp)) { Text("Open system screen mirroring") }
-    Text(message.ifEmpty { "Miracast requires support from both your phone and TV." },style=MaterialTheme.typography.bodySmall)
+    }
+    Text(when (picker) {
+        TvController.Picker.UNAVAILABLE -> "No system mirroring picker available. Try Wi-Fi mirroring below."
+        TvController.Picker.CAST_SETTINGS -> "Android Cast may only show Google Cast devices. If your TV is missing, try Wi-Fi mirroring below."
+        else -> "Enable Screen Share or Anyview Cast on your TV. Miracast requires support on both devices."
+    },style=MaterialTheme.typography.bodyMedium)
 }
-
-@Composable private fun Remote(controller:TvController,tv:TvDevice) {
-    val scope = rememberCoroutineScope()
-    var message by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var tracking by remember { mutableStateOf(false) }
-    var position by remember { mutableStateOf<PlaybackPosition?>(null) }
-    var media by rememberSaveable { mutableStateOf("") }
-    var name by rememberSaveable { mutableStateOf("YouTube") }
-    var payload by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(tv) { controller.connect(tv) }
-    fun run(action:suspend ()->String) {
-        if (busy) return
-        busy=true
-        scope.launch {
-            try { message=action() }
-            catch (error:TvError) { message=error.message.orEmpty() }
-            finally { busy=false }
-        }
-    }
-    LaunchedEffect(tracking) {
-        while (tracking) {
-            try { position=controller.getPositionInfo() }
-            catch (error:TvError) { tracking=false; message="Position unavailable. "+error.message }
-            delay(2000)
-        }
-    }
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (message.isNotEmpty()) Text(message,color=MaterialTheme.colorScheme.primary)
-    if (tv.transport!=null) CardBlock {
-        Text("Play media on TV",style=MaterialTheme.typography.titleLarge)
-        OutlinedTextField(media,{media=it},label={Text("Direct media URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
-        Text("MP4, HLS, MP3 or JPEG. The TV must be able to open the URL.",style=MaterialTheme.typography.bodySmall)
-        Button(enabled=!busy && media.isNotBlank(),onClick={run {
-            controller.castMedia(media.trim()); tracking=true; "Playback requested"
-        }}) { Text("Cast media") }
-        position?.let { Text(formatTime(it.seconds)+" / "+formatTime(it.duration)) }
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            FilledTonalButton(onClick={ run { controller.play(); tracking=true; "Playing" } }) { Text("Play") }
-            FilledTonalButton(onClick={ run { controller.pause(); "Paused" } }) { Text("Pause") }
-            FilledTonalButton(onClick={ run { controller.stop(); tracking=false; position=null; "Stopped" } }) { Text("Stop") }
-        }
-        Row {
-            for (step in listOf(-10L,10L)) TextButton(onClick={run {
-                val info=controller.getPositionInfo()
-                val time=info.seconds ?: throw TvError(TvError.Kind.UNSUPPORTED,"Seeking unavailable")
-                controller.seek((time+step).coerceIn(0L,info.duration?.takeIf { it>0 } ?: 359999L))
-                tracking=true
-                "Seek requested"
-            }}) { Text(if (step<0) "−10 seconds" else "+10 seconds") }
-        }
-    }
-    if (tv.applicationUrl!=null) CardBlock {
-        Text("TV apps",style=MaterialTheme.typography.titleLarge)
-        OutlinedTextField(name,{name=it},label={Text("DIAL app name")},singleLine=true)
-        OutlinedTextField(payload,{payload=it},label={Text("Launch data (optional)")})
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            FilledTonalButton(onClick={run { controller.getAppState(name.trim()) }}) { Text("Status") }
-            Button(onClick={run { controller.launchApp(name.trim(),payload); "Launch requested" }}) { Text("Launch") }
-            TextButton(onClick={run { controller.stopApp(name.trim()); "Stop requested" }}) { Text("Stop app") }
-        }
-    }
-    if (tv.applicationUrl==null && tv.transport==null && !tv.castify)
-        Text("This device hasn’t advertised DLNA playback or DIAL app control. Try enabling Content Sharing on your TV.")
-}
-
-private fun formatTime(value:Long?) = value?.let { "%d:%02d:%02d".format(it/3600,it/60%60,it%60) } ?: "—"

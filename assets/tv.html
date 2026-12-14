@@ -7,23 +7,14 @@ h1{margin:0;color:#acf0db}input,button{font:inherit;padding:2vh 3vh;border:0;bor
 input{width:9em;letter-spacing:.2em;text-align:center}button{background:#acf0db;color:#00362d}
 :focus{outline:.5vh solid #ffcc87}canvas{width:100vw;height:100vh;object-fit:contain;display:block}
 nav{position:fixed;bottom:2vh;left:0;right:0}nav button{font-size:2.3vh;padding:1.4vh 2vh}
-#notice{background:#101d26;color:white}
 </style>
 <form id="pair"><h1>Castify</h1><p id="message">Enter the six digits shown on your Pixel</p>
 <input aria-label="Pairing code" autofocus autocomplete="off" inputmode="numeric" maxlength="6" id="code">
 <button>Connect</button></form>
-<nav hidden id="remote"><div id="notice" role="status"></div>
-<button onclick="command('play')">Play</button> <button onclick="command('pause')">Pause</button>
-<button onclick="command('down')">Volume −</button> <button onclick="command('up')">Volume +</button>
+<nav hidden id="toolbar">
 <button onclick="fullscreen()">Full screen</button></nav>
 <script>
 function fullscreen(){if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen()}
-function command(action){
-  var request=new XMLHttpRequest(),notice=document.getElementById('notice');
-  request.open('POST',path+'/control/'+action);
-  request.onload=function(){notice.textContent=request.status===200?'':'Enable browser media controls on the phone, then try again.'};
-  request.send();
-}
 var form=document.getElementById('pair'), message=document.getElementById('message'), screenImage, path, failures=0, audio, cursor=0;
 function sound(){
   var xhr=new XMLHttpRequest();
@@ -50,9 +41,9 @@ function refresh(){
     failures=0;
     if(!screenImage){
       screenImage=document.createElement('canvas');
-      screenImage.onclick=function(){var bar=document.getElementById('remote');bar.hidden=!bar.hidden};
+      screenImage.onclick=function(){var bar=document.getElementById('toolbar');bar.hidden=!bar.hidden};
       document.body.replaceChild(screenImage,form);
-      document.getElementById('remote').hidden=false;
+      document.getElementById('toolbar').hidden=false;
     }
     if(screenImage.width!==next.width||screenImage.height!==next.height){
       screenImage.width=next.width;

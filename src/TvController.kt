@@ -9,10 +9,8 @@ import java.io.*
 import java.net.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
-class TvController(private val activity: Activity) : Closeable {
+class TvController(private val activity: Activity, private val requestCapture: (TvDevice) -> Unit) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val found = MutableStateFlow<List<TvDevice>>(emptyList())
     val devices = found.asStateFlow()
@@ -20,27 +18,20 @@ class TvController(private val activity: Activity) : Closeable {
     val discoveryError = failure.asStateFlow()
     private val running = MutableStateFlow(false)
     val scanning = running.asStateFlow()
-    private val commands = Mutex()
     private var discovery: Job? = null
-    private var nearby: Nearby? = null
-    @Volatile private var selected: String? = null
     @Volatile private var socket: DatagramSocket? = null
 
     private fun publish(device: TvDevice) {
         found.update { list ->
-            val previous = list.find { it.host == device.host }
-            (list.filterNot { it.host == device.host } + (previous?.merge(device) ?: device)).sortedBy { it.friendlyName }
+            (list.filterNot { it.host == device.host } + device).sortedBy { it.friendlyName }
         }
     }
 
-    fun startDiscovery() {
+    fun discoverTvs() {
         stopDiscovery()
         found.value = emptyList()
         failure.value = null
         running.value = true
-        nearby = Nearby(activity) { host,name,route ->
-            publish(TvDevice(host,name,castify=route=="app",airplay=route=="airplay"))
-        }
         discovery = scope.launch {
             try {
                 withContext(Dispatchers.IO) { discover() }
@@ -67,7 +58,7 @@ class TvController(private val activity: Activity) : Closeable {
                 socket = udp
                 udp.soTimeout = 350
                 val group = InetAddress.getByName("239.255.255.250")
-                for (target in listOf(TvProtocol.DIAL,TvProtocol.RENDERER)) {
+                for (target in listOf(TvProtocol.RENDERER,TvProtocol.TRANSPORT)) {
                     val bytes = TvProtocol.search(target)
                     udp.send(DatagramPacket(bytes,bytes.size,group,1900))
                 }
@@ -82,7 +73,7 @@ class TvController(private val activity: Activity) : Closeable {
                     if (!seen.add(uri)) continue
                     launch(workers) {
                         try {
-                            val device = TvProtocol.describe(host,uri)
+                            val device = TvProtocol.describe(host,uri) ?: return@launch
                             ensureActive()
                             publish(device)
                         } catch (error: IOException) {
@@ -99,14 +90,18 @@ class TvController(private val activity: Activity) : Closeable {
         discovery?.cancel()
         socket?.close()
         socket = null
-        nearby?.close()
-        nearby = null
         running.value = false
     }
 
-    fun connect(tv: TvDevice) {
-        if (found.value.none { it.host == tv.host }) throw TvError(TvError.Kind.DISCONNECTED,"Refresh the device list")
-        selected = tv.host
+    fun startScreenStream(tv: TvDevice) {
+        if (tv !in devices.value) throw TvError(TvError.Kind.DISCONNECTED,"Refresh the device list")
+        stopDiscovery()
+        requestCapture(tv)
+    }
+
+    fun stopScreenStream() {
+        stopDiscovery()
+        activity.stopService(Intent(activity,Mirror::class.java))
     }
 
     private fun typed(error: Exception) = when (error) {
@@ -116,30 +111,16 @@ class TvController(private val activity: Activity) : Closeable {
         else -> TvError(TvError.Kind.NETWORK,"Could not reach the TV",cause=error)
     }
 
-    private suspend fun <Result> command(block:(TvDevice)->Result): Result {
-        val target = devices.value.find { it.host == selected } ?: throw TvError(TvError.Kind.DISCONNECTED,"Select a TV first")
-        return commands.withLock {
-            withContext(Dispatchers.IO) {
-                try { block(target) }
-                catch (error: IOException) { throw typed(error) }
-                catch (error: SecurityException) { throw typed(error) }
-            }
-        }
-    }
-    suspend fun castMedia(url:String,title:String="Castify",mime:String?=null) = command { TvProtocol.cast(it,url,title,mime) }
-    suspend fun play() = command(TvProtocol::play)
-    suspend fun pause() = command(TvProtocol::pause)
-    suspend fun stop() = command(TvProtocol::stop)
-    suspend fun seek(seconds:Long) = command { TvProtocol.seek(it,seconds) }
-    suspend fun getPositionInfo() = command(TvProtocol::position)
-    suspend fun getAppState(name:String) = command { TvProtocol.app(it,name,"GET") }
-    suspend fun launchApp(name:String,payload:String="") = command { TvProtocol.app(it,name,"POST",payload) }
-    suspend fun stopApp(name:String) = command { TvProtocol.app(it,name,"DELETE") }
+    enum class Picker { WIRELESS_DISPLAY, CAST_SETTINGS, UNAVAILABLE }
+    private val pickers = listOf("android.settings.WIFI_DISPLAY_SETTINGS" to Picker.WIRELESS_DISPLAY,
+        Settings.ACTION_CAST_SETTINGS to Picker.CAST_SETTINGS)
 
-    enum class Picker { WIRELESS_DISPLAY, CAST_SETTINGS, GENERAL_SETTINGS, UNAVAILABLE }
-    fun openScreenMirroring(): Picker {
-        for ((action,result) in listOf("android.settings.WIFI_DISPLAY_SETTINGS" to Picker.WIRELESS_DISPLAY,
-            Settings.ACTION_CAST_SETTINGS to Picker.CAST_SETTINGS,Settings.ACTION_SETTINGS to Picker.GENERAL_SETTINGS)) {
+    internal fun availablePicker() = pickers.firstOrNull { (action,_) ->
+        Intent(action).resolveActivity(activity.packageManager) != null
+    }?.second ?: Picker.UNAVAILABLE
+
+    fun openSystemMirroring(): Picker {
+        for ((action,result) in pickers) {
             try {
                 activity.startActivity(Intent(action))
                 return result
