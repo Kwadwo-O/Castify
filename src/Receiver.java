@@ -17,6 +17,14 @@ final class Receiver implements Closeable {
     final boolean web;
     volatile boolean audio, liveTv;
     private volatile boolean inspected, requested;
+    private final CountDownLatch videoRequest = new CountDownLatch(1);
+    private final String alternatePath = "/" + UUID.randomUUID().toString().replace("-", "") + ".mpg";
+
+    boolean awaitRequest(long milliseconds) throws InterruptedException {
+        return videoRequest.await(milliseconds,TimeUnit.MILLISECONDS);
+    }
+
+    String alternateUrl() { return address + alternatePath; }
 
     String timeoutMessage() {
         if (paired) return "Video started sending, then stalled. Check the TV and Wi-Fi connection.";
@@ -45,9 +53,23 @@ final class Receiver implements Closeable {
     }
 
     private void stream(Socket socket, String request) throws IOException, InterruptedException {
-        String target = path + ".ts HTTP/";
-        boolean head = request.startsWith("HEAD " + target);
-        if (!socket.getInetAddress().getHostAddress().equals(selected) || (!head && !request.startsWith("GET " + target))) return;
+        if (!socket.getInetAddress().getHostAddress().equals(selected)) {
+            CastLog.add("Rejected connection from another device");
+            return;
+        }
+        String[] parts = request.split(" ",3);
+        if (parts.length != 3) return;
+        boolean head = parts[0].equals("HEAD");
+        String target = parts[1];
+        if (target.startsWith(address + "/")) target = target.substring(address.length());
+        if ((!head && !parts[0].equals("GET")) || (!target.equals(path + ".ts") && !target.equals(alternatePath))) {
+            CastLog.add("TV request rejected · unexpected method or path");
+            return;
+        }
+        if (!head) {
+            requested = true;
+            videoRequest.countDown();
+        }
         OutputStream output = socket.getOutputStream();
         output.write(("HTTP/1.1 200 OK\r\nContent-Type: video/mpeg\r\nConnection: close\r\n"
                 + "Cache-Control: no-store\r\ntransferMode.dlna.org: Streaming\r\n"
@@ -55,7 +77,6 @@ final class Receiver implements Closeable {
         CastLog.add(head ? "TV HEAD → 200 video/mpeg" : "TV GET → 200 video/mpeg");
         inspected = true;
         if (head) return;
-        requested = true;
         Viewer viewer = new Viewer();
         viewers.add(viewer);
         try {
@@ -96,6 +117,7 @@ final class Receiver implements Closeable {
             while (!listener.isClosed()) {
                 try {
                     Socket client = listener.accept();
+                    if (liveTv && client.getInetAddress().getHostAddress().equals(selected)) CastLog.add("TV connected to stream server");
                     if (clients.size() >= 6 || listener.isClosed()) {
                         client.close();
                         continue;
@@ -184,6 +206,7 @@ final class Receiver implements Closeable {
     }
 
     public void close() {
+        videoRequest.countDown();
         try { listener.close(); } catch (IOException ignored) {}
         for (Socket client : clients) {
             try { client.close(); } catch (IOException ignored) {}

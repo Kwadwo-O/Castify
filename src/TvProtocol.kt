@@ -117,13 +117,22 @@ internal object TvProtocol {
         return request(endpoint(tv.host,uri,uri.toString()),"POST",envelope,"$service#$action")
     }
 
-    @JvmStatic fun mirror(host:String, control:String, service:String, url:String) {
+    @JvmStatic fun mirror(host:String, control:String, service:String, receiver:Receiver) {
         val tv = TvDevice(host,host,URI.create(control),service)
-        val encoded = escape(url)
+        val encoded = escape(receiver.streamUrl())
         val metadata = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
             <item id="1" parentID="0" restricted="1"><dc:title>Castify screen</dc:title><upnp:class>object.item.videoItem</upnp:class>
             <res protocolInfo="http-get:*:video/mpeg:*">$encoded</res></item></DIDL-Lite>"""
         soap(tv,"SetAVTransportURI","<CurrentURI>$encoded</CurrentURI><CurrentURIMetaData>${escape(metadata)}</CurrentURIMetaData>")
+        startIfNeeded(tv,receiver)
+        if (receiver.awaitRequest(3500) || Thread.currentThread().isInterrupted) return
+        CastLog.add("No video request · trying .mpg without metadata")
+        val alternate = escape(receiver.alternateUrl())
+        soap(tv,"SetAVTransportURI","<CurrentURI>$alternate</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>")
+        if (!receiver.awaitRequest(1200)) startPlayback(tv,receiver)
+    }
+
+    private fun startIfNeeded(tv:TvDevice, receiver:Receiver) {
         for (attempt in 0..3) {
             if (Thread.currentThread().isInterrupted) return
             val state = try {
@@ -134,17 +143,25 @@ internal object TvProtocol {
             }
             if (state.isEmpty()) break
             CastLog.add("TV state · " + state.take(40))
-            if (state == "PLAYING") return
+            if (state == "PLAYING") {
+                if (receiver.awaitRequest(1500)) return
+                CastLog.add("PLAYING without video request · sending Play")
+                break
+            }
             if (state != "TRANSITIONING" && state != "NO_MEDIA_PRESENT") break
             if (attempt < 3) Thread.sleep(500)
         }
+        startPlayback(tv,receiver)
+    }
+
+    private fun startPlayback(tv:TvDevice, receiver:Receiver) {
         if (Thread.currentThread().isInterrupted) return
         try {
             soap(tv,"Play","<Speed>1</Speed>")
         } catch (error: TvError) {
             if (error.fault != "701") throw error
             CastLog.add("TV transitioning · retrying Play once")
-            Thread.sleep(1200)
+            if (receiver.awaitRequest(1200)) return
             soap(tv,"Play","<Speed>1</Speed>")
         }
     }

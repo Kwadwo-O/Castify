@@ -89,8 +89,9 @@ public class Mirror extends Service {
                 handoff = new Thread(() -> {
                     try {
                         TvProtocol.mirror(receiver.selected,intent.getStringExtra("transport"),
-                                intent.getStringExtra("service"),receiver.streamUrl());
+                                intent.getStringExtra("service"),receiver);
                     } catch (Exception error) {
+                        if (receiver.streaming() || Thread.currentThread().isInterrupted()) return;
                         CastLog.add("Handoff failed · " + error.getClass().getSimpleName());
                         if (error instanceof TvError tv && "701".equals(tv.getFault())) {
                             fail("TV rejected the request in its current state. Return to the TV home screen and retry.");

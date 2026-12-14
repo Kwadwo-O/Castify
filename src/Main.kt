@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
@@ -88,6 +89,8 @@ class Main : ComponentActivity() {
             var debug by remember { mutableStateOf(preferences.getBoolean("debug",false)) }
             var showOutput by rememberSaveable { mutableStateOf(false) }
             var corners by remember { mutableIntStateOf(preferences.getInt("corners",1)) }
+            var backEnabled by remember { mutableStateOf(preferences.getBoolean("backEnabled",true)) }
+            var backStyle by remember { mutableIntStateOf(preferences.getInt("backStyle",0)) }
             var compact by remember { mutableStateOf(preferences.getBoolean("compact",false)) }
             val shape = RoundedCornerShape(listOf(8,22,32)[corners].dp)
             var settings by rememberSaveable { mutableStateOf(false) }
@@ -111,7 +114,8 @@ class Main : ComponentActivity() {
                 if (debug && showOutput) DebugPanel { showOutput=false }
                 var drag by remember { mutableStateOf<Float?>(null) }
                 var direction by remember { mutableFloatStateOf(1f) }
-                PredictiveBackHandler(enabled=settings && !showOutput) { events ->
+                BackHandler(enabled=settings && !showOutput && !backEnabled) { settings=false }
+                PredictiveBackHandler(enabled=settings && !showOutput && backEnabled) { events ->
                     try {
                         events.collect { event ->
                             direction = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
@@ -126,20 +130,32 @@ class Main : ComponentActivity() {
                     animationSpec=MaterialTheme.motionScheme.fastSpatialSpec(),label="Back gesture")
                 Box(Modifier.fillMaxSize().background(colors.surface)) {
                     for (editing in listOf(false,true)) {
-                        if (editing && !settings && progress >= 1f) continue
+                        if (editing && !settings && (!backEnabled || progress >= 1f)) continue
                         key(editing) {
                             val layer = if (!editing) {
                                 if (settings) Modifier.clearAndSetSemantics {} else Modifier
-                            } else Modifier.graphicsLayer {
+                            } else if (!backEnabled) Modifier else Modifier.graphicsLayer {
                                 val amount = progress.coerceIn(0f,1f)
                                 cameraDistance = 16f * density
-                                rotationY = -direction * amount * 14f
-                                translationX = direction * amount * size.width * 0.42f
-                                scaleX = 1f - amount * 0.12f
+                                rotationY = if (backStyle == 0) -direction * amount * 14f else 0f
+                                translationX = direction * amount * size.width * when (backStyle) {
+                                    0 -> 0.42f
+                                    1 -> 1f
+                                    else -> 0f
+                                }
+                                scaleX = when (backStyle) {
+                                    0 -> 1f - amount * 0.12f
+                                    2 -> 1f - amount * 0.28f
+                                    else -> 1f
+                                }
                                 scaleY = scaleX
-                                alpha = ((1f - amount) * 2f).coerceIn(0f,1f)
+                                alpha = when (backStyle) {
+                                    0 -> ((1f - amount) * 2f).coerceIn(0f,1f)
+                                    1 -> 1f
+                                    else -> 1f - amount
+                                }
                                 this.shape = RoundedCornerShape((amount * 32).dp)
-                                clip = true
+                                clip = backStyle == 0 || backStyle == 2
                             }
                             Surface(layer.fillMaxSize()) {
                                 Column(Modifier.safeDrawingPadding().widthIn(max=600.dp).fillMaxWidth()
@@ -168,6 +184,16 @@ class Main : ComponentActivity() {
                                         Toggle("Compact spacing",compact) {
                                             compact=it
                                             preferences.edit().putBoolean("compact",it).apply()
+                                        }
+                                        Toggle("Back gesture animation",backEnabled) {
+                                            backEnabled=it
+                                            preferences.edit().putBoolean("backEnabled",it).apply()
+                                        }
+                                        if (backEnabled) {
+                                            Choices("Back style",listOf("Perspective","Slide","Zoom","Fade"),backStyle) {
+                                                backStyle=it
+                                                preferences.edit().putInt("backStyle",it).apply()
+                                            }
                                         }
                                         Heading("Diagnostics")
                                         Toggle("Show debug button",debug) {
