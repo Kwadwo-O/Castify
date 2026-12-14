@@ -16,6 +16,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -85,8 +88,16 @@ class Main : ComponentActivity() {
             var compact by remember { mutableStateOf(preferences.getBoolean("compact",false)) }
             val shape = RoundedCornerShape(listOf(8,22,32)[corners].dp)
             var settings by rememberSaveable { mutableStateOf(false) }
-            val dark = if (theme == 0) isSystemInDarkTheme() else theme == 2
-            val colors = remember(dark,palette) { scheme(dark,palette) }
+            val dark = if (theme == 0) isSystemInDarkTheme() else theme == 2 || theme == 3
+            val palettes = remember(dark,theme) {
+                listOf("Wallpaper","Lagoon","Iris","Rose","Ocean").mapIndexed { index,name ->
+                    val base = scheme(dark,index)
+                    name to if (theme == 3) base.copy(background=Color.Black,surface=Color.Black,
+                        surfaceDim=Color.Black,surfaceContainerLowest=Color.Black,surfaceContainerLow=Color.Black,
+                        surfaceContainer=Color.Black,surfaceTint=Color.Transparent) else base
+                }
+            }
+            val colors = palettes[palette].second
             SideEffect {
                 WindowCompat.getInsetsController(window,window.decorView).apply {
                     isAppearanceLightStatusBars = !dark
@@ -113,11 +124,11 @@ class Main : ComponentActivity() {
                             }
                             if (editing) {
                                 Heading("Appearance")
-                                Choices("Theme",listOf("System","Light","Dark"),theme) {
+                                Choices("Theme",listOf("System","Light","Dark","Pure black"),theme) {
                                     theme=it
                                     preferences.edit().putInt("theme",it).apply()
                                 }
-                                Choices("Colour palette",listOf("Wallpaper","Lagoon","Iris","Rose","Ocean"),palette) {
+                                PalettePicker(palettes,palette) {
                                     palette=it
                                     preferences.edit().putInt("palette",it).apply()
                                 }
@@ -128,15 +139,6 @@ class Main : ComponentActivity() {
                                 Toggle("Compact spacing",compact) {
                                     compact=it
                                     preferences.edit().putBoolean("compact",it).apply()
-                                }
-                                CardBlock {
-                                    Text("Colour preview",style=MaterialTheme.typography.titleLarge)
-                                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                        listOf(colors.primary,colors.secondary,colors.tertiary).forEach { tone ->
-                                            Box(Modifier.weight(1f).height(52.dp).background(tone,RoundedCornerShape(24.dp)))
-                                        }
-                                    }
-                                    Text("Wallpaper follows your Pixel’s colour settings. Changes are saved automatically.")
                                 }
                                 Heading("Diagnostics")
                                 Toggle("Show debug button",debug) {
@@ -290,7 +292,9 @@ class Main : ComponentActivity() {
 }
 
 @Composable private fun CardBlock(content:@Composable ColumnScope.()->Unit) {
-    Surface(shape=MaterialTheme.shapes.extraLarge,color=MaterialTheme.colorScheme.surfaceContainer,modifier=Modifier.fillMaxWidth()) {
+    val colors = MaterialTheme.colorScheme
+    Surface(shape=MaterialTheme.shapes.extraLarge,color=colors.surfaceContainer,modifier=Modifier.fillMaxWidth(),
+        border=if (colors.surfaceContainer==Color.Black) BorderStroke(1.dp,colors.outlineVariant) else null) {
         Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
     }
 }
@@ -301,6 +305,30 @@ class Main : ComponentActivity() {
             Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
             Switch(checked,onCheckedChange=change)
         }
+    }
+}
+
+@Composable private fun PalettePicker(palettes:List<Pair<String,ColorScheme>>,selected:Int,choose:(Int)->Unit) {
+    CardBlock {
+        Text("Colour palette",style=MaterialTheme.typography.titleMedium)
+        Column(Modifier.selectableGroup()) {
+            palettes.forEachIndexed { index,(label,preview) ->
+                val checked = selected == index
+                Row(Modifier.fillMaxWidth().heightIn(min=52.dp)
+                    .selectable(checked,role=Role.RadioButton,onClick={choose(index)}),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    RadioButton(selected=checked,onClick=null)
+                    Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement=Arrangement.spacedBy((-4).dp)) {
+                        listOf(preview.primary,preview.primaryContainer,preview.tertiary).forEach { tone ->
+                            Box(Modifier.size(30.dp).background(tone,RoundedCornerShape(50))
+                                .border(1.dp,MaterialTheme.colorScheme.surfaceContainer,RoundedCornerShape(50)))
+                        }
+                    }
+                }
+            }
+        }
+        Text("Wallpaper uses your phone’s colours. Tap a palette to apply it.",style=MaterialTheme.typography.bodySmall)
     }
 }
 
