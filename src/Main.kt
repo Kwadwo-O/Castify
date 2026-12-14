@@ -61,7 +61,7 @@ class Main : ComponentActivity() {
         if (tv != null) CastLog.add("DLNA selected · requesting screen access")
         pending = Bundle().apply {
             putBoolean("web",web)
-            putBoolean("audio",audio && tv == null)
+            putBoolean("audio",audio)
             if (tv != null) {
                 putBoolean("lowDelay",preferences.getBoolean("lowDelay",true))
                 putString("selected",tv.host)
@@ -71,7 +71,7 @@ class Main : ComponentActivity() {
                 putString("managerType",tv.managerType)
             }
         }
-        if (tv == null && audio && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
+        if (audio && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
             permission.launch(android.Manifest.permission.RECORD_AUDIO) else consent()
     }
     override fun onSaveInstanceState(outState:Bundle) {
@@ -298,7 +298,7 @@ class Main : ComponentActivity() {
             Heading(status)
             CardBlock {
                 when {
-                    current.liveTv -> Text("Screen only  ·  "+current.selected + if (current.lowDelay) "  ·  Low delay" else "")
+                    current.liveTv -> Text((if (current.audio) "Screen and app audio" else "Screen only") + "  ·  "+current.selected + if (current.lowDelay) "  ·  Low delay" else "")
                     current.paired -> Text(if (current.audio) "Screen and app audio" else "Screen only")
                     else -> {
                         Text(if (current.web) "Enter this address in the browser" else "Select your Pixel in Castify TV")
@@ -318,6 +318,8 @@ class Main : ComponentActivity() {
             Button(onClick={startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))}) { Text("Wi-Fi settings") }
             return
         }
+        Toggle("Share app audio",audio) { audio=it }
+        if (audio) Text("Shares sound from supported apps and games. Android requires microphone permission, but Castify only captures playback.")
         val devices by controller.devices.collectAsState()
         val scanning by controller.scanning.collectAsState()
         val error by controller.discoveryError.collectAsState()
@@ -331,7 +333,7 @@ class Main : ComponentActivity() {
                 if (scanning) LoadingIndicator(Modifier.size(36.dp))
                 IconButton(onClick={controller.discoverTvs()}) { Icon(Icons.Default.Refresh,"Refresh devices") }
             }
-            Text("On VIDAA, exit Screen Sharing and enable Content Sharing. Select your TV here from its Home screen. Live DLNA video only.")
+            Text("On VIDAA, exit Screen Sharing and enable Content Sharing. Select your TV here from its Home screen.")
             if (devices.isEmpty()) Text(if (scanning) "Looking on Wi-Fi…" else error?.message ?: "Enable Content Sharing on your TV and refresh.")
             devices.forEach { device ->
                 Surface(onClick={ controller.startScreenStream(device) },modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,
@@ -346,8 +348,6 @@ class Main : ComponentActivity() {
         var more by rememberSaveable { mutableStateOf(false) }
         TextButton(onClick={ more = !more }) { Text(if (more) "Hide other options" else "More mirroring options") }
         if (!more) return
-        Toggle("Share app audio",audio) { audio=it }
-        if (audio) Text("Supported apps only. Android asks for mic permission to capture playback.")
         FilledTonalButton(onClick={start(false)},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) { Text("Pair with Castify TV app") }
         OutlinedButton(onClick={start(true)},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) { Text("Web Cast") }
         Text("Use trusted Wi-Fi. Local streams are unencrypted.",style=MaterialTheme.typography.bodySmall)

@@ -40,8 +40,11 @@ final class Receiver implements Closeable {
     }
     private final Set<Viewer> viewers = ConcurrentHashMap.newKeySet();
 
+    private volatile int paddingMbps = 16;
+    private record VideoFrame(byte[] data, long queuedAt) {}
+
     private final class Viewer {
-        final BlockingQueue<byte[]> frames = new ArrayBlockingQueue<>(lowDelay ? 4 : 32);
+        final BlockingQueue<VideoFrame> frames = new ArrayBlockingQueue<>(lowDelay ? 2 : 32);
         boolean waiting = true;
     }
 
@@ -50,14 +53,16 @@ final class Receiver implements Closeable {
     void sendVideo(byte[] frame, boolean key, long timestampUs) {
         if (!paired || playlistRead) playlist.append(frame,key,timestampUs);
         if (viewers.isEmpty()) return;
-        if (lowDelay) frame = pacing.pace(frame,timestampUs);
+        long queuedAt = System.nanoTime();
+        if (lowDelay) frame = pacing.pace(frame,timestampUs,paddingMbps);
+        VideoFrame pending = new VideoFrame(frame,queuedAt);
         for (Viewer viewer : viewers) {
             if (viewer.waiting && !key) continue;
             viewer.waiting = false;
-            if (!viewer.frames.offer(frame)) {
+            if (!viewer.frames.offer(pending)) {
                 viewer.frames.clear();
                 viewer.waiting = !key;
-                if (key) viewer.frames.offer(frame);
+                if (key) viewer.frames.offer(pending);
             }
         }
     }
@@ -122,11 +127,29 @@ final class Receiver implements Closeable {
         }
         Viewer viewer = new Viewer();
         viewers.add(viewer);
+        long reportAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        long maxQueue = 0, maxWrite = 0;
+        int slowWrites = 0;
         try {
             while (!listener.isClosed()) {
-                byte[] data = viewer.frames.poll(5,TimeUnit.SECONDS);
-                if (data == null) return;
-                output.write(data);
+                VideoFrame frame = viewer.frames.poll(5,TimeUnit.SECONDS);
+                if (frame == null || frame.data.length == 0) return;
+                long before = System.nanoTime();
+                output.write(frame.data);
+                long now = System.nanoTime();
+                long writeMs = TimeUnit.NANOSECONDS.toMillis(now - before);
+                maxWrite = Math.max(maxWrite,writeMs);
+                maxQueue = Math.max(maxQueue,TimeUnit.NANOSECONDS.toMillis(before - frame.queuedAt));
+                if (lowDelay && paddingMbps > 0 && writeMs >= 60 && ++slowWrites >= 3) {
+                    paddingMbps = paddingMbps == 16 ? 6 : 0;
+                    slowWrites = 0;
+                    CastLog.add("Slow TV writes · padding target reduced to " + paddingMbps + " Mbps");
+                }
+                if (now >= reportAt) {
+                    CastLog.add("Phone peak · queue " + maxQueue + " ms · socket write " + maxWrite + " ms");
+                    reportAt = now + TimeUnit.SECONDS.toNanos(5);
+                    maxQueue = maxWrite = slowWrites = 0;
+                }
                 if (!paired) CastLog.add("First video data sent");
                 paired = true;
                 sent = lastRequest = System.nanoTime();
@@ -260,7 +283,7 @@ final class Receiver implements Closeable {
         }
         for (Viewer viewer : viewers) {
             viewer.frames.clear();
-            viewer.frames.offer(new byte[0]);
+            viewer.frames.offer(new VideoFrame(new byte[0],0));
         }
         frame = null;
         audio = false;

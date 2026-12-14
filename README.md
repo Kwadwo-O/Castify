@@ -11,13 +11,13 @@ Open **Wireless display** or **Android Cast** in Castify and select your TV in t
 ## Mirror over Wi-Fi
 
 1. Connect your phone and TV to the same trusted Wi-Fi network. On Hisense VIDAA, try enabling **Content Sharing** if available, then exit **Screen Sharing** and return to Home.
-2. Open Castify and refresh **Mirror over Wi-Fi**. Tap your TV after checking its name and IP address.
+2. Open Castify and refresh **Mirror over Wi-Fi**. For sound, enable **Share app audio** before connecting and grant microphone permission when asked. Castify captures playback only. Tap your TV after checking its name and IP address.
 3. Choose **Entire screen** in Android’s sharing prompt and approve the connection on the TV if asked.
 4. Tap **Stop sharing** in Castify or the Android notification to end the stream.
 
-The phone encodes the screen as 720p H.264 video and serves a live MPEG-TS stream to the selected TV over local HTTP. If the TV never requests the stream, Castify tries a rolling HLS playlist with short video segments kept in memory. This mode is video only. The TV can buffer several seconds of video. Protected content may appear black.
+The phone encodes the screen as 720p H.264 video and serves a live MPEG-TS stream to the selected TV over local HTTP. If the TV never requests the stream, Castify tries a rolling HLS playlist with short video segments kept in memory. Optional AAC audio works with apps and games that allow playback capture. If the TV rejects the stream, turn off audio and reconnect. The TV can buffer several seconds of video. Protected content may appear black.
 
-**Picture delayed?** Settings → Wi-Fi mirroring → Low delay is on by default. It shortens the phone’s queue and uses more bandwidth. If playback stutters, turn it off and reconnect. The TV may still buffer several seconds.
+**Picture delayed?** Settings → Wi-Fi mirroring → Low delay is on by default. It limits the direct stream queue to two frames and pads the stream toward 16 Mbps to fill byte-based TV buffers faster. Repeated slow socket writes reduce or disable padding. If playback stutters, turn it off and reconnect. The TV may still buffer several seconds. Debug shows peak phone queue and socket write times every five seconds during direct streaming. These exclude encoding, network delivery and TV playback.
 
 **TV missing?** Castify looks for DLNA renderers with an AVTransport endpoint. Some TVs only browse media libraries or advertise AirPlay. Guest network isolation can also block discovery.
 

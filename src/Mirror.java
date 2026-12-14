@@ -113,10 +113,10 @@ public class Mirror extends Service {
             } else {
                 Rect bounds = getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
                 resize(bounds.width(),bounds.height());
-                if (intent.getBooleanExtra("audio",false)) startAudio();
                 receiver.start(this::stopSelf);
                 if (!receiver.web) advertise();
             }
+            if (intent.getBooleanExtra("audio",false)) startAudio();
             monitor();
         } catch (IOException | RuntimeException error) {
             CastLog.add("Capture failed · " + error.getClass().getSimpleName());
@@ -167,6 +167,10 @@ public class Mirror extends Service {
             receiver.audio = true;
             new Thread(() -> {
                 try {
+                    if (receiver.liveTv) {
+                        encoder.captureAudio(recording);
+                        return;
+                    }
                     while (receiver.audio) {
                         byte[] block = new byte[7680];
                         int count = recording.read(block,0,block.length);
@@ -176,6 +180,11 @@ public class Mirror extends Service {
                             receiver.samples.poll();
                             receiver.samples.offer(block);
                         }
+                    }
+                } catch (IOException | RuntimeException error) {
+                    if (receiver.audio) {
+                        CastLog.add("Audio stopped · " + error.getClass().getSimpleName());
+                        main.post(() -> Toast.makeText(this,"Audio unavailable. Sharing screen only.",Toast.LENGTH_LONG).show());
                     }
                 } finally {
                     receiver.audio = false;

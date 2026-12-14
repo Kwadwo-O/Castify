@@ -15,7 +15,48 @@ final class ScreenEncoder extends MediaCodec.Callback {
     private Surface surface;
     private byte[] config = new byte[0];
     private long firstTime = -1;
+    private volatile long originUs = -1;
     private boolean closed;
+
+    void captureAudio(AudioRecord recording) throws IOException {
+        MediaCodec audio = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+        try {
+            MediaFormat format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,48000,1);
+            format.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+            format.setInteger(MediaFormat.KEY_BIT_RATE,96000);
+            audio.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
+            audio.start();
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            long startUs = -1, samples = 0;
+            boolean logged = false;
+            while (receiver.audio) {
+                int input = audio.dequeueInputBuffer(10000);
+                if (input >= 0) {
+                    ByteBuffer buffer = audio.getInputBuffer(input);
+                    int count = recording.read(buffer,Math.min(2048,buffer.capacity()));
+                    if (count <= 0) throw new IOException();
+                    if (startUs < 0) startUs = System.nanoTime()/1000 - count * 1000000L / 96000;
+                    audio.queueInputBuffer(input,0,count,startUs + samples * 1000000L / 48000,0);
+                    samples += count / 2;
+                }
+                int index;
+                while ((index = audio.dequeueOutputBuffer(info,0)) >= 0) {
+                    long origin = originUs;
+                    if (origin >= 0 && info.presentationTimeUs >= origin && info.size > 0 &&
+                            (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        byte[] data = new byte[info.size];
+                        audio.getOutputBuffer(index).get(data);
+                        transport.addAudio(info.presentationTimeUs - origin,data);
+                        if (!logged) CastLog.add("App audio · AAC · 48 kHz");
+                        logged = true;
+                    }
+                    audio.releaseOutputBuffer(index,false);
+                }
+            }
+        } finally {
+            audio.release();
+        }
+    }
 
     ScreenEncoder(Receiver receiver, Runnable failure) throws IOException {
         this.receiver = receiver;
@@ -60,7 +101,10 @@ final class ScreenEncoder extends MediaCodec.Callback {
         try {
             if (info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                 boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
-                if (firstTime < 0) firstTime = info.presentationTimeUs;
+                if (firstTime < 0) {
+                    firstTime = info.presentationTimeUs;
+                    originUs = System.nanoTime()/1000;
+                }
                 byte[] data = new byte[info.size];
                 source.getOutputBuffer(index).get(data);
                 long elapsedUs = info.presentationTimeUs-firstTime;
