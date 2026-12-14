@@ -19,6 +19,8 @@ The phone encodes the screen as 720p H.264 video and serves a live MPEG-TS strea
 
 **Picture delayed?** Settings → Wi-Fi mirroring → Low delay is on by default. It limits the direct stream queue to two frames and pads the stream toward 16 Mbps to fill byte-based TV buffers faster. Repeated slow socket writes reduce or disable padding. If playback stutters, turn it off and reconnect. The TV may still buffer several seconds. Debug shows peak phone queue and socket write times every five seconds during direct streaming. These exclude encoding, network delivery and TV playback.
 
+**Measure screen delay** while mirroring Castify. Tap **Test delay**, watch the TV and tap **Seen** on your phone when **START** appears on the TV. This estimate includes your reaction time. Wait for the marker to disappear on the TV before repeating.
+
 **TV missing?** Castify looks for DLNA renderers with an AVTransport endpoint. Some TVs only browse media libraries or advertise AirPlay. Guest network isolation can also block discovery.
 
 **TV appears but shows no picture?** The TV must accept live MPEG-TS or HLS over HTTP. Some models only accept complete files. Sending picture means the TV is receiving data and does not confirm that its decoder displayed the screen.

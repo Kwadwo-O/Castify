@@ -307,6 +307,7 @@ class Main : ComponentActivity() {
                     }
                 }
             }
+            if (current.liveTv && current.streaming() && resumed && visible) key(current) { DelayTest() }
             Button(onClick={controller.stopScreenStream()},modifier=Modifier.fillMaxWidth().heightIn(min=60.dp)) { Text("Stop sharing") }
             return
         }
@@ -351,6 +352,35 @@ class Main : ComponentActivity() {
         FilledTonalButton(onClick={start(false)},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) { Text("Pair with Castify TV app") }
         OutlinedButton(onClick={start(true)},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) { Text("Web Cast") }
         Text("Use trusted Wi-Fi. Local streams are unencrypted.",style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable private fun DelayTest() {
+    var started by remember { mutableLongStateOf(0L) }
+    var result by remember { mutableStateOf("") }
+    val running = started != 0L
+    CardBlock {
+        Text("Screen delay",style=MaterialTheme.typography.titleMedium)
+        Text("Watch the TV. Tap Seen on the phone when START appears on the TV.")
+        if (running) {
+            Surface(color=MaterialTheme.colorScheme.primary,shape=MaterialTheme.shapes.medium,
+                modifier=Modifier.fillMaxWidth()) {
+                Box(Modifier.padding(16.dp),contentAlignment=Alignment.Center) {
+                    Text("START",style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
+                }
+            }
+            Button(onClick={
+                val elapsed = android.os.SystemClock.elapsedRealtime() - started
+                result = "About "+(elapsed / 100).toDouble()/10+" s including reaction time"
+                CastLog.add("Screen delay · "+result)
+                started = 0L
+            }) { Text("Seen") }
+        } else {
+            if (result.isNotEmpty()) Text(result,style=MaterialTheme.typography.titleLarge)
+            FilledTonalButton(onClick={ started = android.os.SystemClock.elapsedRealtime() }) {
+                Text(if (result.isEmpty()) "Test delay" else "Test again")
+            }
+        }
     }
 }
 

@@ -10,8 +10,8 @@ android {
     defaultConfig {
         minSdk 34
         targetSdk 35
-        versionCode 15
-        versionName '1.13'
+        versionCode 16
+        versionName '1.14'
     }
     sourceSets.main {
         manifest.srcFile 'AndroidManifest.xml'

@@ -200,7 +200,7 @@ internal object TvProtocol {
             if (state.isEmpty()) break
             CastLog.add("TV state · " + state.take(40) + " · " + info.value("CurrentTransportStatus").take(32).ifBlank { "status unknown" })
             if (state == "PLAYING") {
-                if (receiver.awaitRequest(1500) || receiver.streaming()) return
+                if (receiver.awaitRequest(if (receiver.lowDelay) 250 else 1500) || receiver.streaming()) return
                 CastLog.add("PLAYING without video request · sending Play")
                 break
             }
