@@ -30,7 +30,7 @@ final class ScreenEncoder extends MediaCodec.Callback {
         format.setInteger(MediaFormat.KEY_FRAME_RATE,30);
         format.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,30f);
         format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,80000L);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
+        format.setFloat(MediaFormat.KEY_I_FRAME_INTERVAL,0.7f);
         codec.setCallback(this,handler);
         codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
         surface = codec.createInputSurface();
@@ -59,7 +59,8 @@ final class ScreenEncoder extends MediaCodec.Callback {
                 if (firstTime < 0) firstTime = info.presentationTimeUs;
                 byte[] data = new byte[info.size];
                 source.getOutputBuffer(index).get(data);
-                receiver.sendVideo(transport.frame(info.presentationTimeUs-firstTime,key,config,data),key);
+                long elapsedUs = info.presentationTimeUs-firstTime;
+                receiver.sendVideo(transport.frame(elapsedUs,key,config,data),key,elapsedUs);
             }
             source.releaseOutputBuffer(index,false);
         } catch (RuntimeException error) { failure.run(); }

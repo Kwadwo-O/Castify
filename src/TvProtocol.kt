@@ -119,17 +119,35 @@ internal object TvProtocol {
 
     @JvmStatic fun mirror(host:String, control:String, service:String, receiver:Receiver) {
         val tv = TvDevice(host,host,URI.create(control),service)
-        val encoded = escape(receiver.streamUrl())
+        setStream(tv,receiver.streamUrl(),"video/mpeg")
+        startIfNeeded(tv,receiver)
+        if (receiver.awaitRequest(3000) || Thread.currentThread().isInterrupted) return
+        try {
+            val current = xml(soap(tv,"GetMediaInfo")).value("CurrentURI")
+            CastLog.add(when (current) {
+                receiver.streamUrl() -> "TV reports Castify stream selected"
+                "", "NOT_IMPLEMENTED" -> "TV did not report a media URL"
+                else -> "TV reports a different media URL"
+            })
+        } catch (_: IOException) { CastLog.add("Media URL check unavailable") }
+        if (receiver.awaitRequest(0) || Thread.currentThread().isInterrupted) return
+        if (!receiver.playlist.ready()) {
+            CastLog.add("HLS unavailable · waiting for video keyframes")
+            return
+        }
+        if (receiver.awaitRequest(0) || Thread.currentThread().isInterrupted) return
+        CastLog.add("No video request · trying live HLS")
+        receiver.lastRequest = System.nanoTime()
+        setStream(tv,receiver.playlistUrl(),"application/vnd.apple.mpegurl")
+        startIfNeeded(tv,receiver)
+    }
+
+    private fun setStream(tv:TvDevice, url:String, mime:String) {
+        val encoded = escape(url)
         val metadata = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
             <item id="1" parentID="0" restricted="1"><dc:title>Castify screen</dc:title><upnp:class>object.item.videoItem</upnp:class>
-            <res protocolInfo="http-get:*:video/mpeg:*">$encoded</res></item></DIDL-Lite>"""
+            <res protocolInfo="http-get:*:$mime:*">$encoded</res></item></DIDL-Lite>"""
         soap(tv,"SetAVTransportURI","<CurrentURI>$encoded</CurrentURI><CurrentURIMetaData>${escape(metadata)}</CurrentURIMetaData>")
-        startIfNeeded(tv,receiver)
-        if (receiver.awaitRequest(3500) || Thread.currentThread().isInterrupted) return
-        CastLog.add("No video request · trying .mpg without metadata")
-        val alternate = escape(receiver.alternateUrl())
-        soap(tv,"SetAVTransportURI","<CurrentURI>$alternate</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>")
-        if (!receiver.awaitRequest(1200)) startPlayback(tv,receiver)
     }
 
     private fun startIfNeeded(tv:TvDevice, receiver:Receiver) {
@@ -144,7 +162,7 @@ internal object TvProtocol {
             if (state.isEmpty()) break
             CastLog.add("TV state · " + state.take(40))
             if (state == "PLAYING") {
-                if (receiver.awaitRequest(1500)) return
+                if (receiver.awaitRequest(1500) || receiver.streaming()) return
                 CastLog.add("PLAYING without video request · sending Play")
                 break
             }

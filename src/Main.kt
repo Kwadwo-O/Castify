@@ -321,7 +321,7 @@ class Main : ComponentActivity() {
                 if (scanning) LoadingIndicator(Modifier.size(36.dp))
                 IconButton(onClick={controller.discoverTvs()}) { Icon(Icons.Default.Refresh,"Refresh devices") }
             }
-            Text("Tap a TV to share your screen without a TV app or browser. Requires live DLNA video. No audio.")
+            Text("On VIDAA, exit Screen Sharing and enable Content Sharing. Select your TV here from its Home screen. Live DLNA video only.")
             if (devices.isEmpty()) Text(if (scanning) "Looking on Wi-Fi…" else error?.message ?: "Enable Content Sharing on your TV and refresh.")
             devices.forEach { device ->
                 Surface(onClick={ controller.startScreenStream(device) },modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,

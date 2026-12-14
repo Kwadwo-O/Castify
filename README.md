@@ -10,16 +10,16 @@ Open **Wireless display** or **Android Cast** in Castify and select your TV in t
 
 ## Mirror over Wi-Fi
 
-1. Connect your phone and TV to the same trusted Wi-Fi network. On Hisense VIDAA, enable **Content Sharing** if available.
+1. Connect your phone and TV to the same trusted Wi-Fi network. On Hisense VIDAA, try enabling **Content Sharing** if available, then exit **Screen Sharing** and return to Home.
 2. Open Castify and refresh **Mirror over Wi-Fi**. Tap your TV after checking its name and IP address.
 3. Choose **Entire screen** in Android’s sharing prompt and approve the connection on the TV if asked.
 4. Tap **Stop sharing** in Castify or the Android notification to end the stream.
 
-The phone encodes the screen as 720p H.264 video and serves a live MPEG-TS stream to the selected TV over local HTTP. This mode is video only. The TV can buffer several seconds of video. Protected content may appear black.
+The phone encodes the screen as 720p H.264 video and serves a live MPEG-TS stream to the selected TV over local HTTP. If the TV never requests the stream, Castify tries a rolling HLS playlist with short video segments kept in memory. This mode is video only. The TV can buffer several seconds of video. Protected content may appear black.
 
 **TV missing?** Castify looks for DLNA renderers with an AVTransport endpoint. Some TVs only browse media libraries or advertise AirPlay. Guest network isolation can also block discovery.
 
-**TV appears but shows no picture?** The TV must accept live MPEG-TS over HTTP. Some models only accept complete files. Sending picture means the TV is receiving data and does not confirm that its decoder displayed the screen.
+**TV appears but shows no picture?** The TV must accept live MPEG-TS or HLS over HTTP. Some models only accept complete files. Sending picture means the TV is receiving data and does not confirm that its decoder displayed the screen.
 
 ## Settings and diagnostics
 

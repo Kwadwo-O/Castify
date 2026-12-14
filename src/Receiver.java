@@ -18,19 +18,21 @@ final class Receiver implements Closeable {
     volatile boolean audio, liveTv;
     private volatile boolean inspected, requested;
     private final CountDownLatch videoRequest = new CountDownLatch(1);
-    private final String alternatePath = "/" + UUID.randomUUID().toString().replace("-", "") + ".mpg";
+    final LivePlaylist playlist = new LivePlaylist();
+    private volatile boolean playlistRead;
 
     boolean awaitRequest(long milliseconds) throws InterruptedException {
         return videoRequest.await(milliseconds,TimeUnit.MILLISECONDS);
     }
 
-    String alternateUrl() { return address + alternatePath; }
+    String playlistUrl() { return address + path + "/live.m3u8"; }
 
     String timeoutMessage() {
         if (paired) return "Video started sending, then stalled. Check the TV and Wi-Fi connection.";
+        if (playlistRead) return "The TV opened the playlist but didn’t start video.";
         if (requested) return "The TV requested video, but no frames were sent. Stop and retry sharing.";
         if (inspected) return "The TV checked the stream but didn’t request video. It may require a different format.";
-        return "The TV didn’t request video. Return to the TV home screen, check Content Sharing and retry.";
+        return "The TV didn’t request video. Exit Screen Sharing on the TV, enable Content Sharing and retry from Home.";
     }
     private final Set<Viewer> viewers = ConcurrentHashMap.newKeySet();
 
@@ -41,7 +43,8 @@ final class Receiver implements Closeable {
 
     String streamUrl() { return address + path + ".ts"; }
 
-    void sendVideo(byte[] frame, boolean key) {
+    void sendVideo(byte[] frame, boolean key, long timestampUs) {
+        if (!paired || playlistRead) playlist.append(frame,key,timestampUs);
         for (Viewer viewer : viewers) {
             if (viewer.waiting && !key) continue;
             viewer.waiting = false;
@@ -49,6 +52,31 @@ final class Receiver implements Closeable {
                 viewer.frames.clear();
                 viewer.waiting = true;
             }
+        }
+    }
+
+    private void servePlaylist(Socket socket, String name, boolean head) throws IOException {
+        boolean manifest = name.equals("live.m3u8");
+        byte[] data = manifest ? playlist.playlist() : playlist.segment(name);
+        OutputStream output = socket.getOutputStream();
+        if (data == null) {
+            output.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(US_ASCII));
+            return;
+        }
+        String type = manifest ? "application/vnd.apple.mpegurl" : "video/mp2t";
+        output.write(("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Length: " + data.length
+                + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(US_ASCII));
+        inspected = true;
+        if (head) return;
+        output.write(data);
+        if (manifest) {
+            if (!playlistRead) CastLog.add("TV loaded HLS playlist");
+            playlistRead = true;
+            videoRequest.countDown();
+        } else {
+            if (!paired) CastLog.add("First HLS segment sent");
+            paired = true;
+            sent = lastRequest = System.nanoTime();
         }
     }
 
@@ -62,7 +90,11 @@ final class Receiver implements Closeable {
         boolean head = parts[0].equals("HEAD");
         String target = parts[1];
         if (target.startsWith(address + "/")) target = target.substring(address.length());
-        if ((!head && !parts[0].equals("GET")) || (!target.equals(path + ".ts") && !target.equals(alternatePath))) {
+        if ((head || parts[0].equals("GET")) && target.startsWith(path + "/")) {
+            servePlaylist(socket,target.substring(path.length()+1),head);
+            return;
+        }
+        if ((!head && !parts[0].equals("GET")) || !target.equals(path + ".ts")) {
             CastLog.add("TV request rejected · unexpected method or path");
             return;
         }
@@ -117,7 +149,7 @@ final class Receiver implements Closeable {
             while (!listener.isClosed()) {
                 try {
                     Socket client = listener.accept();
-                    if (liveTv && client.getInetAddress().getHostAddress().equals(selected)) CastLog.add("TV connected to stream server");
+                    if (liveTv && !paired && !playlistRead && client.getInetAddress().getHostAddress().equals(selected)) CastLog.add("TV connected to stream server");
                     if (clients.size() >= 6 || listener.isClosed()) {
                         client.close();
                         continue;
@@ -206,6 +238,7 @@ final class Receiver implements Closeable {
     }
 
     public void close() {
+        playlist.close();
         videoRequest.countDown();
         try { listener.close(); } catch (IOException ignored) {}
         for (Socket client : clients) {
