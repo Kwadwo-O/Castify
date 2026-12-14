@@ -2,6 +2,9 @@
 package local.castify
 
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.ui.text.font.FontFamily
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.widget.Toast
@@ -36,8 +39,9 @@ class Main : ComponentActivity() {
     private var audio by mutableStateOf(false)
     private val capture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK && result.data != null) {
+            CastLog.add("Screen sharing approved")
             startForegroundService(Intent(this,Mirror::class.java).putExtras(pending).putExtra("consent",result.data))
-        }
+        } else CastLog.add("Screen sharing cancelled")
     }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) consent() else {
@@ -47,6 +51,7 @@ class Main : ComponentActivity() {
     }
     private fun consent() = capture.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
     private fun start(web:Boolean,tv:TvDevice?=null) {
+        if (tv != null) CastLog.add("DLNA selected · requesting screen access")
         pending = Bundle().apply {
             putBoolean("web",web)
             putBoolean("audio",audio && tv == null)
@@ -69,10 +74,16 @@ class Main : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         pending = savedInstanceState?.getBundle("pending") ?: Bundle()
+        CastLog.enable(preferences.getBoolean("debug",false))
         enableEdgeToEdge()
         setContent {
             var theme by remember { mutableStateOf(preferences.getInt("theme",0)) }
             var palette by remember { mutableStateOf(preferences.getInt("palette",0)) }
+            var debug by remember { mutableStateOf(preferences.getBoolean("debug",false)) }
+            var showOutput by rememberSaveable { mutableStateOf(false) }
+            var corners by remember { mutableIntStateOf(preferences.getInt("corners",1)) }
+            var compact by remember { mutableStateOf(preferences.getBoolean("compact",false)) }
+            val shape = RoundedCornerShape(listOf(8,22,32)[corners].dp)
             var settings by rememberSaveable { mutableStateOf(false) }
             val dark = if (theme == 0) isSystemInDarkTheme() else theme == 2
             val colors = remember(dark,palette) { scheme(dark,palette) }
@@ -82,7 +93,8 @@ class Main : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive()) {
+            MaterialExpressiveTheme(colorScheme = colors, shapes = Shapes(large=shape,extraLarge=shape), motionScheme = MotionScheme.expressive()) {
+                if (debug && showOutput) DebugPanel { showOutput=false }
                 BackHandler(settings) { settings = false }
                 Surface(Modifier.fillMaxSize()) {
                     AnimatedContent(settings, transitionSpec = {
@@ -91,11 +103,12 @@ class Main : ComponentActivity() {
                             (slideOutHorizontally { -direction * it / 5 } + fadeOut())
                     },label="Settings") { editing ->
                         Column(Modifier.safeDrawingPadding().widthIn(max=600.dp).fillMaxWidth()
-                            .verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                            .verticalScroll(rememberScrollState()).padding(if (compact) 12.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
                             Row(verticalAlignment=Alignment.CenterVertically) {
                                 if (editing) IconButton(onClick={ settings=false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back") }
                                 else Icon(painterResource(R.drawable.relay),null,Modifier.size(42.dp),tint=colors.primary)
                                 Text(if (editing) "Settings" else "Castify",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                                if (!editing && debug) TextButton(onClick={ showOutput=true }) { Text("Debug") }
                                 if (!editing) FilledTonalIconButton(onClick={settings=true}) { Icon(Icons.Default.Settings,"Settings") }
                             }
                             if (editing) {
@@ -104,9 +117,17 @@ class Main : ComponentActivity() {
                                     theme=it
                                     preferences.edit().putInt("theme",it).apply()
                                 }
-                                Choices("Colour palette",listOf("Wallpaper","Lagoon","Iris"),palette) {
+                                Choices("Colour palette",listOf("Wallpaper","Lagoon","Iris","Rose","Ocean"),palette) {
                                     palette=it
                                     preferences.edit().putInt("palette",it).apply()
+                                }
+                                Choices("Card corners",listOf("Subtle","Soft","Round"),corners) {
+                                    corners=it
+                                    preferences.edit().putInt("corners",it).apply()
+                                }
+                                Toggle("Compact spacing",compact) {
+                                    compact=it
+                                    preferences.edit().putBoolean("compact",it).apply()
                                 }
                                 CardBlock {
                                     Text("Colour preview",style=MaterialTheme.typography.titleLarge)
@@ -117,6 +138,13 @@ class Main : ComponentActivity() {
                                     }
                                     Text("Wallpaper follows your Pixel’s colour settings. Changes are saved automatically.")
                                 }
+                                Heading("Diagnostics")
+                                Toggle("Show debug button",debug) {
+                                    debug=it
+                                    CastLog.enable(it)
+                                    preferences.edit().putBoolean("debug",it).apply()
+                                }
+                                Text("Open Debug on the home screen to see TV commands and replies. Turning this off clears the in-memory log.",style=MaterialTheme.typography.bodyMedium)
                             } else Home()
                         }
                     }
@@ -125,8 +153,45 @@ class Main : ComponentActivity() {
         }
     }
 
+    @Composable private fun DebugPanel(dismiss:()->Unit) {
+        var output by remember { mutableStateOf(CastLog.output()) }
+        val scroll = rememberScrollState()
+        LaunchedEffect(Unit) {
+            while (true) {
+                output = CastLog.output()
+                delay(400)
+            }
+        }
+        LaunchedEffect(scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+        AlertDialog(onDismissRequest=dismiss,title={ Text("Cast commands") },text={
+            Text(output.ifBlank { "Tap your TV under Mirror over Wi-Fi, then reopen Debug." },
+                Modifier.fillMaxWidth().heightIn(max=360.dp).verticalScroll(scroll),
+                style=MaterialTheme.typography.bodySmall,fontFamily=FontFamily.Monospace)
+        },confirmButton={ TextButton(onClick=dismiss) { Text("Done") } },dismissButton={
+            Row {
+                TextButton(onClick={ CastLog.clear(); output="" },enabled=output.isNotEmpty()) { Text("Clear") }
+                TextButton(onClick={
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Castify",output))
+                },enabled=output.isNotEmpty()) { Text("Copy") }
+            }
+        })
+    }
+
     private fun scheme(dark:Boolean,palette:Int):ColorScheme {
         if (palette == 0) return if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+        if (palette >= 3) {
+            val rose = palette == 3
+            val deep = if (rose) Color(0xff873354) else Color(0xff00568a)
+            val light = if (rose) Color(0xffffb0ce) else Color(0xff99cbff)
+            val container = if (rose) Color(0xffffd9e5) else Color(0xffd0e6ff)
+            val ink = if (rose) Color(0xff390720) else Color(0xff001d35)
+            return if (dark) darkColorScheme(primary=light,onPrimary=ink,primaryContainer=deep,onPrimaryContainer=container,
+                secondary=container,secondaryContainer=deep,onSecondaryContainer=container,
+                surface=if (rose) Color(0xff1c1117) else Color(0xff10151c),surfaceContainer=if (rose) Color(0xff2c2026) else Color(0xff1c2734))
+            else lightColorScheme(primary=deep,onPrimary=Color.White,primaryContainer=container,onPrimaryContainer=ink,
+                secondary=deep,secondaryContainer=container,onSecondaryContainer=ink,
+                surface=if (rose) Color(0xfffff8fa) else Color(0xfff7faff),surfaceContainer=if (rose) Color(0xffffeaf1) else Color(0xffe9f2fc))
+        }
         if (palette == 2) return if (dark) darkColorScheme() else lightColorScheme()
         return if (dark) darkColorScheme(primary=Color(0xff80d5c4),onPrimary=Color(0xff00382f),
             primaryContainer=Color(0xff005044),onPrimaryContainer=Color(0xffa0f2e0),secondary=Color(0xffb1ccc5),
@@ -200,7 +265,7 @@ class Main : ComponentActivity() {
             Text("Tap a TV to share your screen without a TV app or browser. Requires live DLNA video. No audio.")
             if (devices.isEmpty()) Text(if (scanning) "Looking on Wi-Fi…" else error?.message ?: "Enable Content Sharing on your TV and refresh.")
             devices.forEach { device ->
-                Surface(onClick={ controller.startScreenStream(device) },modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),
+                Surface(onClick={ controller.startScreenStream(device) },modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,
                     color=MaterialTheme.colorScheme.primaryContainer) {
                     Column(Modifier.padding(18.dp)) {
                         Text(device.friendlyName,style=MaterialTheme.typography.titleLarge)
@@ -225,7 +290,7 @@ class Main : ComponentActivity() {
 }
 
 @Composable private fun CardBlock(content:@Composable ColumnScope.()->Unit) {
-    Surface(shape=RoundedCornerShape(30.dp),color=MaterialTheme.colorScheme.surfaceContainer,modifier=Modifier.fillMaxWidth()) {
+    Surface(shape=MaterialTheme.shapes.extraLarge,color=MaterialTheme.colorScheme.surfaceContainer,modifier=Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
     }
 }

@@ -21,6 +21,10 @@ The phone encodes the screen as 720p H.264 video and serves a live MPEG-TS strea
 
 **TV appears but shows no picture?** The TV must accept live MPEG-TS over HTTP. Some models only accept complete files. Sending picture means the TV is receiving data and does not confirm that its decoder displayed the screen.
 
+## Settings and diagnostics
+
+Choose a colour palette, theme, card shape and spacing in Settings. To troubleshoot a TV connection, enable **Show debug button** before selecting your TV. After attempting to mirror, open **Debug** on the home screen. The last 100 events include DLNA requests, HTTP status codes, UPnP errors and stream connections. Copy or clear them there. Turning debugging off clears the in-memory history.
+
 ## Optional mirroring methods
 
 Open **More mirroring options** to use Web Cast or [Castify TV for Android TV and Google TV](https://github.com/Kwadwo-O/Castify/releases/latest/download/Castify-TV.apk). Both use a six-digit pairing code and support optional app audio. Android requests microphone permission for playback capture. Castify leaves the microphone off.

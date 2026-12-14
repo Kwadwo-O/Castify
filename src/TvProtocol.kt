@@ -8,7 +8,7 @@ import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
 
-class TvError(val kind: Kind, message: String, val status: Int? = null, cause: Throwable? = null) :
+class TvError(val kind: Kind, message: String, val status: Int? = null, cause: Throwable? = null, val fault: String? = null) :
     IOException(message, cause) {
     enum class Kind { NETWORK, TIMEOUT, PERMISSION, INVALID, UNSUPPORTED, DISCONNECTED, HTTP, SOAP, XML }
 }
@@ -62,17 +62,20 @@ internal object TvProtocol {
                 connection.outputStream.use { it.write(bytes) }
             }
             val code = connection.responseCode
+            if (action != null) CastLog.add("${action.substringAfterLast('#')} ← HTTP $code")
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val bytes = stream?.use { it.readNBytes(LIMIT+1) } ?: byteArrayOf()
             if (bytes.size > LIMIT) throw TvError(TvError.Kind.INVALID,"TV response too large")
             val body = bytes.toString(Charsets.UTF_8)
-            if (code !in 200..299) {
-                if (action != null && body.contains("Fault")) {
-                    val detail = xml(body).value("errorDescription").ifBlank { "Playback rejected" }
-                    throw TvError(TvError.Kind.SOAP,detail,code)
-                }
-                throw TvError(TvError.Kind.HTTP,"TV returned HTTP $code",code)
+            if (action != null && body.contains("Fault")) {
+                val response = xml(body)
+                val fault = response.value("errorCode").filter { it.isDigit() }.take(6)
+                val detail = response.value("errorDescription").ifBlank { response.value("faultstring") }
+                    .replace(Regex("https?://\\S+|/view/\\S+"),"[address]").take(120).ifBlank { "TV rejected request" }
+                CastLog.add("UPnP $fault · $detail")
+                throw TvError(TvError.Kind.SOAP,detail,code,fault=fault)
             }
+            if (code !in 200..299) throw TvError(TvError.Kind.HTTP,"TV returned HTTP $code",code)
             return body
         } finally { connection.disconnect() }
     }
@@ -110,9 +113,8 @@ internal object TvProtocol {
             <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
               <s:Body><u:$action xmlns:u="$service"><InstanceID>0</InstanceID>$args</u:$action></s:Body>
             </s:Envelope>""".trimIndent()
-        val body = request(endpoint(tv.host,uri,uri.toString()),"POST",envelope,"$service#$action")
-        if (body.contains("Fault")) throw TvError(TvError.Kind.SOAP,xml(body).value("errorDescription").ifBlank { "Playback rejected" })
-        return body
+        CastLog.add("→ $action")
+        return request(endpoint(tv.host,uri,uri.toString()),"POST",envelope,"$service#$action")
     }
 
     @JvmStatic fun mirror(host:String, control:String, service:String, url:String) {
@@ -122,6 +124,14 @@ internal object TvProtocol {
             <item id="1" parentID="0" restricted="1"><dc:title>Castify screen</dc:title><upnp:class>object.item.videoItem</upnp:class>
             <res protocolInfo="http-get:*:video/mpeg:*">$encoded</res></item></DIDL-Lite>"""
         soap(tv,"SetAVTransportURI","<CurrentURI>$encoded</CurrentURI><CurrentURIMetaData>${escape(metadata)}</CurrentURIMetaData>")
-        if (!Thread.currentThread().isInterrupted) soap(tv,"Play","<Speed>1</Speed>")
+        if (Thread.currentThread().isInterrupted) return
+        try {
+            soap(tv,"Play","<Speed>1</Speed>")
+        } catch (error: TvError) {
+            if (error.fault != "701") throw error
+            CastLog.add("TV transitioning · retrying Play once")
+            Thread.sleep(1200)
+            soap(tv,"Play","<Speed>1</Speed>")
+        }
     }
 }

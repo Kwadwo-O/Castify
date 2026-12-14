@@ -79,6 +79,7 @@ public class Mirror extends Service {
             }, main);
             active = receiver;
             if (receiver.liveTv) {
+                CastLog.add("Starting H.264 · 720p · MPEG-TS");
                 encoder = new ScreenEncoder(receiver,() -> fail("Screen encoding stopped."));
                 display = projection.createVirtualDisplay("Castify",ScreenEncoder.WIDTH,ScreenEncoder.HEIGHT,
                         getResources().getDisplayMetrics().densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
@@ -90,6 +91,11 @@ public class Mirror extends Service {
                         TvProtocol.mirror(receiver.selected,intent.getStringExtra("transport"),
                                 intent.getStringExtra("service"),receiver.streamUrl());
                     } catch (Exception error) {
+                        CastLog.add("Handoff failed · " + error.getClass().getSimpleName());
+                        if (error instanceof TvError tv && "701".equals(tv.getFault())) {
+                            fail("TV rejected the request in its current state. Return to the TV home screen and retry.");
+                            return;
+                        }
                         fail("The TV couldn’t start the live stream. Check Content Sharing and live MPEG-TS support.");
                     }
                 },"Castify DLNA");
@@ -103,6 +109,7 @@ public class Mirror extends Service {
             }
             monitor();
         } catch (IOException | RuntimeException error) {
+            CastLog.add("Capture failed · " + error.getClass().getSimpleName());
             android.util.Log.e("Castify", "Sharing unavailable", error);
             Toast.makeText(this, "Couldn’t start sharing. Check Wi-Fi and try again.", Toast.LENGTH_LONG).show();
             stopSelf();
@@ -235,6 +242,7 @@ public class Mirror extends Service {
     }
 
     public void onDestroy() {
+        if (receiver != null && receiver.liveTv) CastLog.add(failure == null ? "Sharing stopped" : failure);
         active = null;
         if (handoff != null) handoff.interrupt();
         main.removeCallbacksAndMessages(null);

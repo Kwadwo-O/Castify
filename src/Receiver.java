@@ -44,6 +44,7 @@ final class Receiver implements Closeable {
         output.write(("HTTP/1.1 200 OK\r\nContent-Type: video/mpeg\r\nConnection: close\r\n"
                 + "Cache-Control: no-store\r\ntransferMode.dlna.org: Streaming\r\n"
                 + "contentFeatures.dlna.org: DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n\r\n").getBytes(US_ASCII));
+        CastLog.add(head ? "TV HEAD → 200 video/mpeg" : "TV GET → 200 video/mpeg");
         if (head) return;
         Viewer viewer = new Viewer();
         viewers.add(viewer);
@@ -52,10 +53,11 @@ final class Receiver implements Closeable {
                 byte[] data = viewer.frames.poll(5,TimeUnit.SECONDS);
                 if (data == null) return;
                 output.write(data);
+                if (!paired) CastLog.add("First video data sent");
                 paired = true;
                 sent = lastRequest = System.nanoTime();
             }
-        } finally { viewers.remove(viewer); }
+        } finally { viewers.remove(viewer); CastLog.add("TV stream closed"); }
     }
 
     final BlockingQueue<byte[]> samples = new ArrayBlockingQueue<>(4);
