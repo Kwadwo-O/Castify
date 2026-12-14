@@ -11,7 +11,26 @@ input{width:9em;letter-spacing:.2em;text-align:center}button{background:#acf0db;
 <input aria-label="Pairing code" autofocus autocomplete="off" inputmode="numeric" maxlength="6" id="code">
 <button>Connect</button></form>
 <script>
-var form=document.getElementById('pair'), message=document.getElementById('message'), screenImage, path, failures=0;
+var form=document.getElementById('pair'), message=document.getElementById('message'), screenImage, path, failures=0, audio, cursor=0;
+function sound(){
+  var xhr=new XMLHttpRequest();
+  xhr.open('GET',path+'/audio?'+Date.now());
+  xhr.responseType='arraybuffer';
+  xhr.onload=function(){
+    if(xhr.status===204){sound();return}
+    if(xhr.status!==200)return;
+    var pcm=new Int16Array(xhr.response), buffer=audio.createBuffer(1,pcm.length,48000), channel=buffer.getChannelData(0);
+    for(var index=0;index<pcm.length;index++)channel[index]=pcm[index]/32768;
+    var source=audio.createBufferSource();
+    source.buffer=buffer;
+    source.connect(audio.destination);
+    if(cursor<audio.currentTime||cursor>audio.currentTime+0.5)cursor=audio.currentTime+0.08;
+    source.start(cursor);
+    cursor+=buffer.duration;
+    sound();
+  };
+  xhr.send();
+}
 function refresh(){
   var next=new Image();
   next.onload=function(){
@@ -30,10 +49,11 @@ function refresh(){
 form.onsubmit=function(){
   var code=document.getElementById('code').value;
   if(!/^\d{6}$/.test(code)){message.textContent='Enter six digits';return false}
+  try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume()}catch(error){}
   var xhr=new XMLHttpRequest();
   xhr.open('POST','/pair');
   xhr.onload=function(){
-    if(xhr.responseText.indexOf('/view/')===0){path=xhr.responseText;message.textContent='Connecting…';refresh()}
+    if(xhr.responseText.indexOf('/view/')===0){path=xhr.responseText;message.textContent='Connecting…';refresh();if(audio)sound()}
     else message.textContent=xhr.responseText;
   };
   xhr.onerror=function(){message.textContent='Check Wi-Fi and restart sharing'};

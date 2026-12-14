@@ -7,6 +7,7 @@ import android.hardware.display.*;
 import android.media.*;
 import android.media.projection.*;
 import android.net.*;
+import android.net.nsd.*;
 import android.os.*;
 import android.view.WindowManager;
 import android.widget.Toast;
@@ -24,6 +25,8 @@ public class Mirror extends Service {
     private InetAddress address;
     private Bitmap buffer;
     private long lastFrame;
+    private NsdManager.RegistrationListener registration;
+    private AudioRecord recording;
 
     static InetAddress wifi(Context context) {
         ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
@@ -58,7 +61,7 @@ public class Mirror extends Service {
         try (InputStream page = getAssets().open("tv.html")) {
             address = wifi(this);
             if (address == null) throw new IOException();
-            receiver = new Receiver(address, page.readAllBytes());
+            receiver = new Receiver(address, intent.getBooleanExtra("web",false) ? page.readAllBytes() : null);
             worker.start();
             projection = getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,
                     intent.getParcelableExtra("consent", Intent.class));
@@ -70,8 +73,10 @@ public class Mirror extends Service {
             }, main);
             Rect bounds = getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
             resize(bounds.width(), bounds.height());
+            if (intent.getBooleanExtra("audio",false)) startAudio();
             active = receiver;
             receiver.start(this::stopSelf);
+            if (!receiver.web) advertise();
             monitor();
         } catch (IOException | RuntimeException error) {
             android.util.Log.e("Castify", "Sharing unavailable", error);
@@ -79,6 +84,60 @@ public class Mirror extends Service {
             stopSelf();
         }
         return START_NOT_STICKY;
+    }
+
+    private void advertise() {
+        NsdServiceInfo info = new NsdServiceInfo();
+        info.setServiceName("Castify • " + Build.MODEL);
+        info.setServiceType("_castify._tcp.");
+        info.setPort(8080);
+        registration = new NsdManager.RegistrationListener() {
+            public void onRegistrationFailed(NsdServiceInfo info, int code) {}
+            public void onUnregistrationFailed(NsdServiceInfo info, int code) {}
+            public void onServiceRegistered(NsdServiceInfo info) {}
+            public void onServiceUnregistered(NsdServiceInfo info) {}
+        };
+        try {
+            getSystemService(NsdManager.class).registerService(info,NsdManager.PROTOCOL_DNS_SD,registration);
+        } catch (RuntimeException unavailable) {
+            registration = null;
+        }
+    }
+
+    private void startAudio() {
+        try {
+            AudioPlaybackCaptureConfiguration config = new AudioPlaybackCaptureConfiguration.Builder(projection)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build();
+            AudioFormat format = new AudioFormat.Builder().setSampleRate(48000)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build();
+            recording = new AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(38400)
+                    .setAudioPlaybackCaptureConfig(config).build();
+            recording.startRecording();
+            if (recording.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException();
+            receiver.audio = true;
+            new Thread(() -> {
+                try {
+                    while (receiver.audio) {
+                        byte[] block = new byte[7680];
+                        int count = recording.read(block,0,block.length);
+                        if (count <= 0) break;
+                        if (!receiver.paired || count != block.length) continue;
+                        if (!receiver.samples.offer(block)) {
+                            receiver.samples.poll();
+                            receiver.samples.offer(block);
+                        }
+                    }
+                } finally {
+                    receiver.audio = false;
+                    recording.release();
+                }
+            },"Castify playback").start();
+        } catch (RuntimeException unavailable) {
+            if (recording != null) recording.release();
+            recording = null;
+            Toast.makeText(this,"Playback capture unavailable. Sharing screen only.",Toast.LENGTH_LONG).show();
+        }
     }
 
     private void monitor() {
@@ -146,6 +205,10 @@ public class Mirror extends Service {
         active = null;
         main.removeCallbacksAndMessages(null);
         if (receiver != null) receiver.close();
+        if (registration != null) {
+            try { getSystemService(NsdManager.class).unregisterService(registration); }
+            catch (IllegalArgumentException ignored) {}
+        }
         if (display != null) display.release();
         if (projection != null) projection.stop();
         if (reader != null) new Handler(worker.getLooper()).post(reader::close);
