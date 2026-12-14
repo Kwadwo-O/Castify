@@ -1,0 +1,155 @@
+package local.castify;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.hardware.display.*;
+import android.media.*;
+import android.media.projection.*;
+import android.net.*;
+import android.os.*;
+import android.view.WindowManager;
+import android.widget.Toast;
+import java.io.*;
+import java.net.*;
+
+public class Mirror extends Service {
+    static volatile Receiver active;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final HandlerThread worker = new HandlerThread("Castify frames");
+    private MediaProjection projection;
+    private VirtualDisplay display;
+    private volatile ImageReader reader;
+    private Receiver receiver;
+    private InetAddress address;
+    private Bitmap buffer;
+    private long lastFrame;
+
+    static InetAddress wifi(Context context) {
+        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+        for (Network network : manager.getAllNetworks()) {
+            NetworkCapabilities caps = manager.getNetworkCapabilities(network);
+            LinkProperties links = manager.getLinkProperties(network);
+            if (caps == null || links == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) continue;
+            for (LinkAddress link : links.getLinkAddresses()) {
+                InetAddress ip = link.getAddress();
+                if (ip instanceof Inet4Address && ip.isSiteLocalAddress()) return ip;
+            }
+        }
+        return null;
+    }
+
+    public IBinder onBind(Intent intent) { return null; }
+
+    public int onStartCommand(Intent intent, int flags, int id) {
+        if ("stop".equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (receiver != null) return START_NOT_STICKY;
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel("cast", "Screen sharing", NotificationManager.IMPORTANCE_LOW));
+        PendingIntent end = PendingIntent.getService(this, 0, new Intent(this, Mirror.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
+        startForeground(1, new Notification.Builder(this, "cast").setSmallIcon(R.drawable.relay)
+                .setContentTitle("Castify screen sharing").setOngoing(true)
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Main.class), PendingIntent.FLAG_IMMUTABLE))
+                .addAction(new Notification.Action.Builder(null, "Stop sharing", end).build()).build());
+        try (InputStream page = getAssets().open("tv.html")) {
+            address = wifi(this);
+            if (address == null) throw new IOException();
+            receiver = new Receiver(address, page.readAllBytes());
+            worker.start();
+            projection = getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,
+                    intent.getParcelableExtra("consent", Intent.class));
+            projection.registerCallback(new MediaProjection.Callback() {
+                public void onStop() { stopSelf(); }
+                public void onCapturedContentResize(int width, int height) {
+                    if (active == receiver && width > 0 && height > 0) resize(width, height);
+                }
+            }, main);
+            Rect bounds = getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
+            resize(bounds.width(), bounds.height());
+            active = receiver;
+            receiver.start(this::stopSelf);
+            monitor();
+        } catch (IOException | RuntimeException error) {
+            android.util.Log.e("Castify", "Sharing unavailable", error);
+            Toast.makeText(this, "Couldn’t start sharing. Check Wi-Fi and try again.", Toast.LENGTH_LONG).show();
+            stopSelf();
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void monitor() {
+        long idle = (System.nanoTime() - receiver.lastRequest) / 1000000000L;
+        if (!address.equals(wifi(this)) || idle > (receiver.paired ? 20 : 300)) {
+            stopSelf();
+            return;
+        }
+        main.postDelayed(this::monitor, 2000);
+    }
+
+    private void resize(int width, int height) {
+        float scale = Math.min(1f, 1440f / Math.max(width, height));
+        int wide = Math.max(1, Math.round(width * scale));
+        int high = Math.max(1, Math.round(height * scale));
+        int density = getResources().getDisplayMetrics().densityDpi;
+        ImageReader previous = reader;
+        if (previous != null && previous.getWidth() == wide && previous.getHeight() == high) return;
+        reader = ImageReader.newInstance(wide, high, PixelFormat.RGBA_8888, 3);
+        Handler frames = new Handler(worker.getLooper());
+        ImageReader current = reader;
+        Runnable capture = () -> {
+            if (current == reader) encode(current);
+        };
+        reader.setOnImageAvailableListener(source -> {
+            if (!frames.hasCallbacks(capture)) {
+                long delay = receiver.paired ? 95 : 400;
+                frames.postDelayed(capture, Math.max(0, lastFrame + delay - SystemClock.elapsedRealtime()));
+            }
+        }, frames);
+        if (display == null) {
+            display = projection.createVirtualDisplay("Castify", wide, high, density,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, main);
+        } else {
+            display.resize(wide, high, density);
+            display.setSurface(reader.getSurface());
+            previous.setOnImageAvailableListener(null, null);
+            frames.post(previous::close);
+        }
+    }
+
+    private void encode(ImageReader source) {
+        try (Image image = source.acquireLatestImage()) {
+            long now = SystemClock.elapsedRealtime();
+            if (image == null) return;
+            lastFrame = now;
+            Image.Plane plane = image.getPlanes()[0];
+            int stride = plane.getRowStride() / plane.getPixelStride();
+            int height = image.getHeight();
+            if (buffer == null || buffer.getWidth() != stride || buffer.getHeight() != height) {
+                buffer = Bitmap.createBitmap(stride, height, Bitmap.Config.ARGB_8888);
+            }
+            buffer.copyPixelsFromBuffer(plane.getBuffer());
+            Bitmap crop = Bitmap.createBitmap(buffer, 0, 0, image.getWidth(), height);
+            ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+            if (crop.compress(Bitmap.CompressFormat.JPEG, 72, jpeg)) receiver.frame = jpeg.toByteArray();
+            if (crop != buffer) crop.recycle();
+        } catch (RuntimeException error) {
+            android.util.Log.e("Castify", "Frame unavailable", error);
+            stopSelf();
+        }
+    }
+
+    public void onDestroy() {
+        active = null;
+        main.removeCallbacksAndMessages(null);
+        if (receiver != null) receiver.close();
+        if (display != null) display.release();
+        if (projection != null) projection.stop();
+        if (reader != null) new Handler(worker.getLooper()).post(reader::close);
+        worker.quitSafely();
+        super.onDestroy();
+    }
+}

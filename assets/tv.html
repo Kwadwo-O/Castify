@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8"><title>Castify</title>
+<style>
+body{background:#090d10;color:#ecf3ff;margin:0;text-align:center;font:3vh sans-serif}
+form{margin:20vh auto 0;background:#1e2933;padding:6vh;width:60vw;border-radius:8vh}
+h1{margin:0;color:#acf0db}input,button{font:inherit;padding:2vh 3vh;border:0;border-radius:6vh}
+input{width:9em;letter-spacing:.2em;text-align:center}button{background:#acf0db;color:#00362d}
+:focus{outline:.5vh solid #ffcc87}img{width:100vw;height:100vh;object-fit:contain;display:block}
+</style>
+<form id="pair"><h1>Castify</h1><p id="message">Enter the six digits shown on your Pixel</p>
+<input aria-label="Pairing code" autofocus autocomplete="off" inputmode="numeric" maxlength="6" id="code">
+<button>Connect</button></form>
+<script>
+var form=document.getElementById('pair'), message=document.getElementById('message'), screenImage, path, failures=0;
+function refresh(){
+  var next=new Image();
+  next.onload=function(){
+    failures=0;
+    next.onclick=function(){if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen()};
+    document.body.replaceChild(next,screenImage||form);
+    screenImage=next;
+    setTimeout(refresh,80);
+  };
+  next.onerror=function(){
+    if(++failures<12)setTimeout(refresh,500);
+    else document.body.innerHTML='<h1 style="margin-top:40vh">Sharing ended</h1>';
+  };
+  next.src=path+'?'+Date.now();
+}
+form.onsubmit=function(){
+  var code=document.getElementById('code').value;
+  if(!/^\d{6}$/.test(code)){message.textContent='Enter six digits';return false}
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/pair');
+  xhr.onload=function(){
+    if(xhr.responseText.indexOf('/view/')===0){path=xhr.responseText;message.textContent='Connecting…';refresh()}
+    else message.textContent=xhr.responseText;
+  };
+  xhr.onerror=function(){message.textContent='Check Wi-Fi and restart sharing'};
+  xhr.send(code);return false;
+};
+</script>
