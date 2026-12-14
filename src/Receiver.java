@@ -15,12 +15,29 @@ final class Receiver implements Closeable {
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private final byte[] page;
     final boolean web;
-    volatile boolean audio;
+    volatile boolean audio, controls;
+    java.util.function.Consumer<String> mediaCommand;
+    private long lastCommand;
+
+    private synchronized boolean control(String action) {
+        long now = System.nanoTime();
+        if (!controls || !streaming() || listener.isClosed() || now - lastCommand < 300000000L) return false;
+        if (!Set.of("play", "pause", "up", "down").contains(action)) return false;
+        lastCommand = now;
+        mediaCommand.accept(action);
+        return true;
+    }
     final BlockingQueue<byte[]> samples = new ArrayBlockingQueue<>(4);
     private volatile InetAddress peer;
     volatile String selected;
     private int attempts;
-    volatile boolean paired;
+    volatile boolean paired, opened;
+    private volatile long sent;
+
+    boolean streaming() {
+        long last = sent;
+        return last != 0 && System.nanoTime() - last < 4000000000L;
+    }
     volatile byte[] frame;
     volatile long lastRequest = System.nanoTime();
 
@@ -85,6 +102,10 @@ final class Receiver implements Closeable {
                 byte[] digits = new byte[6];
                 new DataInputStream(input).readFully(digits);
                 body = pair(new String(digits, US_ASCII), socket.getInetAddress()).getBytes(UTF_8);
+            } else if (web && paired && socket.getInetAddress().equals(peer) && request.startsWith("POST " + path + "/control/")) {
+                String action = request.substring(("POST " + path + "/control/").length()).split(" ",2)[0];
+                if (!control(action)) status = "403 Forbidden";
+                body = new byte[0];
             } else if (paired && socket.getInetAddress().equals(peer) && request.startsWith("GET " + path + "/audio?")) {
                 type = "application/octet-stream";
                 body = audio ? samples.poll(600, TimeUnit.MILLISECONDS) : null;
@@ -109,6 +130,8 @@ final class Receiver implements Closeable {
                     + "X-Frame-Options: DENY\r\nContent-Type: " + type + "\r\nContent-Length: " + body.length + "\r\n\r\n").getBytes(US_ASCII));
             output.write(body);
             output.flush();
+            if (body == page) opened = true;
+            if (type.equals("image/jpeg") && body.length > 0) sent = System.nanoTime();
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
         } catch (IOException ignored) {
@@ -122,6 +145,7 @@ final class Receiver implements Closeable {
         for (Socket client : clients) {
             try { client.close(); } catch (IOException ignored) {}
         }
+        controls = false;
         frame = null;
         audio = false;
         samples.clear();

@@ -5,12 +5,25 @@ body{background:#090d10;color:#ecf3ff;margin:0;text-align:center;font:3vh sans-s
 form{margin:20vh auto 0;background:#1e2933;padding:6vh;width:60vw;border-radius:8vh}
 h1{margin:0;color:#acf0db}input,button{font:inherit;padding:2vh 3vh;border:0;border-radius:6vh}
 input{width:9em;letter-spacing:.2em;text-align:center}button{background:#acf0db;color:#00362d}
-:focus{outline:.5vh solid #ffcc87}img{width:100vw;height:100vh;object-fit:contain;display:block}
+:focus{outline:.5vh solid #ffcc87}canvas{width:100vw;height:100vh;object-fit:contain;display:block}
+nav{position:fixed;bottom:2vh;left:0;right:0}nav button{font-size:2.3vh;padding:1.4vh 2vh}
+#notice{background:#101d26;color:white}
 </style>
 <form id="pair"><h1>Castify</h1><p id="message">Enter the six digits shown on your Pixel</p>
 <input aria-label="Pairing code" autofocus autocomplete="off" inputmode="numeric" maxlength="6" id="code">
 <button>Connect</button></form>
+<nav hidden id="remote"><div id="notice" role="status"></div>
+<button onclick="command('play')">Play</button> <button onclick="command('pause')">Pause</button>
+<button onclick="command('down')">Volume −</button> <button onclick="command('up')">Volume +</button>
+<button onclick="fullscreen()">Full screen</button></nav>
 <script>
+function fullscreen(){if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen()}
+function command(action){
+  var request=new XMLHttpRequest(),notice=document.getElementById('notice');
+  request.open('POST',path+'/control/'+action);
+  request.onload=function(){notice.textContent=request.status===200?'':'Enable browser media controls on the phone, then try again.'};
+  request.send();
+}
 var form=document.getElementById('pair'), message=document.getElementById('message'), screenImage, path, failures=0, audio, cursor=0;
 function sound(){
   var xhr=new XMLHttpRequest();
@@ -35,13 +48,21 @@ function refresh(){
   var next=new Image();
   next.onload=function(){
     failures=0;
-    next.onclick=function(){if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen()};
-    document.body.replaceChild(next,screenImage||form);
-    screenImage=next;
+    if(!screenImage){
+      screenImage=document.createElement('canvas');
+      screenImage.onclick=function(){var bar=document.getElementById('remote');bar.hidden=!bar.hidden};
+      document.body.replaceChild(screenImage,form);
+      document.getElementById('remote').hidden=false;
+    }
+    if(screenImage.width!==next.width||screenImage.height!==next.height){
+      screenImage.width=next.width;
+      screenImage.height=next.height;
+    }
+    screenImage.getContext('2d').drawImage(next,0,0);
     setTimeout(refresh,80);
   };
   next.onerror=function(){
-    if(++failures<12)setTimeout(refresh,500);
+    if(++failures<32)setTimeout(refresh,500);
     else document.body.innerHTML='<h1 style="margin-top:40vh">Sharing ended</h1>';
   };
   next.src=path+'?'+Date.now();
@@ -53,7 +74,7 @@ form.onsubmit=function(){
   var xhr=new XMLHttpRequest();
   xhr.open('POST','/pair');
   xhr.onload=function(){
-    if(xhr.responseText.indexOf('/view/')===0){path=xhr.responseText;message.textContent='Connecting…';refresh();if(audio)sound()}
+    if(xhr.responseText.indexOf('/view/')===0){path=xhr.responseText;message.textContent='Connecting…';refresh();if(audio)setTimeout(sound,150)}
     else message.textContent=xhr.responseText;
   };
   xhr.onerror=function(){message.textContent='Check Wi-Fi and restart sharing'};

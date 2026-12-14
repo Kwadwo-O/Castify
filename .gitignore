@@ -1,3 +1,6 @@
 build/
 *.apk*
 !releases/*.apk
+.gradle/
+.kotlin/
+local.properties

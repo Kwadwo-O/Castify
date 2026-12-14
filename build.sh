@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 tools=${BUILD_TOOLS:-${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/35.0.0}
-platform=${ANDROID_JAR:-${ANDROID_HOME:-$HOME/Android/Sdk}/platforms/android-35/android.jar}
+platform=${ANDROID_JAR:-${ANDROID_HOME:-$HOME/Android/Sdk}/platforms/android-36/android.jar}
 mkdir -p build releases
 "$tools/aapt2" compile --dir res -o build/resources.zip
 if [ ! -f build/debug.p12 ]; then
@@ -20,5 +20,7 @@ package_app() {
   "$tools/apksigner" sign --ks build/debug.p12 --ks-pass pass:android --v4-signing-enabled false --out "releases/$name.apk" "$dir/aligned.apk"
   "$tools/apksigner" verify "releases/$name.apk"
 }
-package_app Castify AndroidManifest.xml src local/castify 34 -A assets
+./gradlew --max-workers=4 assembleRelease
+"$tools/apksigner" sign --ks build/debug.p12 --ks-pass pass:android --v4-signing-enabled false --out releases/Castify.apk build/phone/outputs/apk/release/Castify-release-unsigned.apk
+"$tools/apksigner" verify releases/Castify.apk
 package_app Castify-TV tv/AndroidManifest.xml tv local/castify/tv 26

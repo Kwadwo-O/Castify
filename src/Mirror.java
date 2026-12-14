@@ -10,6 +10,7 @@ import android.net.*;
 import android.net.nsd.*;
 import android.os.*;
 import android.view.WindowManager;
+import android.view.KeyEvent;
 import android.widget.Toast;
 import java.io.*;
 import java.net.*;
@@ -63,6 +64,17 @@ public class Mirror extends Service {
             if (address == null) throw new IOException();
             receiver = new Receiver(address, intent.getBooleanExtra("web",false) ? page.readAllBytes() : null);
             receiver.selected = intent.getStringExtra("selected");
+            receiver.mediaCommand = action -> main.post(() -> {
+                if (active != receiver || !receiver.controls || !receiver.streaming()) return;
+                AudioManager sound = getSystemService(AudioManager.class);
+                if (action.equals("up") || action.equals("down")) {
+                    sound.adjustStreamVolume(AudioManager.STREAM_MUSIC,action.equals("up") ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,0);
+                } else {
+                    int code = action.equals("play") ? KeyEvent.KEYCODE_MEDIA_PLAY : KeyEvent.KEYCODE_MEDIA_PAUSE;
+                    sound.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,code));
+                    sound.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,code));
+                }
+            });
             worker.start();
             projection = getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,
                     intent.getParcelableExtra("consent", Intent.class));
