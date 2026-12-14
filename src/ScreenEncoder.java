@@ -29,8 +29,12 @@ final class ScreenEncoder extends MediaCodec.Callback {
         format.setInteger(MediaFormat.KEY_BIT_RATE,3000000);
         format.setInteger(MediaFormat.KEY_FRAME_RATE,30);
         format.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,30f);
-        format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,80000L);
-        format.setFloat(MediaFormat.KEY_I_FRAME_INTERVAL,0.7f);
+        format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,receiver.lowDelay ? 40000L : 80000L);
+        format.setFloat(MediaFormat.KEY_I_FRAME_INTERVAL,receiver.lowDelay ? 0.3f : 0.7f);
+        if (receiver.lowDelay) {
+            format.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
+            format.setInteger(MediaFormat.KEY_PRIORITY,0);
+        }
         codec.setCallback(this,handler);
         codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
         surface = codec.createInputSurface();

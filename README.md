@@ -17,6 +17,8 @@ Open **Wireless display** or **Android Cast** in Castify and select your TV in t
 
 The phone encodes the screen as 720p H.264 video and serves a live MPEG-TS stream to the selected TV over local HTTP. If the TV never requests the stream, Castify tries a rolling HLS playlist with short video segments kept in memory. This mode is video only. The TV can buffer several seconds of video. Protected content may appear black.
 
+**Picture delayed?** Settings → Wi-Fi mirroring → Low delay is on by default. It shortens the phone’s queue and uses more bandwidth. If playback stutters, turn it off and reconnect. The TV may still buffer several seconds.
+
 **TV missing?** Castify looks for DLNA renderers with an AVTransport endpoint. Some TVs only browse media libraries or advertise AirPlay. Guest network isolation can also block discovery.
 
 **TV appears but shows no picture?** The TV must accept live MPEG-TS or HLS over HTTP. Some models only accept complete files. Sending picture means the TV is receiving data and does not confirm that its decoder displayed the screen.

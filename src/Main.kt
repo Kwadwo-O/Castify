@@ -63,9 +63,12 @@ class Main : ComponentActivity() {
             putBoolean("web",web)
             putBoolean("audio",audio && tv == null)
             if (tv != null) {
+                putBoolean("lowDelay",preferences.getBoolean("lowDelay",true))
                 putString("selected",tv.host)
                 putString("transport",tv.transport.toString())
                 putString("service",tv.serviceType)
+                putString("manager",tv.manager?.toString())
+                putString("managerType",tv.managerType)
             }
         }
         if (tv == null && audio && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
@@ -86,6 +89,7 @@ class Main : ComponentActivity() {
         setContent {
             var theme by remember { mutableStateOf(preferences.getInt("theme",0)) }
             var palette by remember { mutableStateOf(preferences.getInt("palette",0)) }
+            var lowDelay by remember { mutableStateOf(preferences.getBoolean("lowDelay",true)) }
             var debug by remember { mutableStateOf(preferences.getBoolean("debug",false)) }
             var showOutput by rememberSaveable { mutableStateOf(false) }
             var corners by remember { mutableIntStateOf(preferences.getInt("corners",1)) }
@@ -195,6 +199,12 @@ class Main : ComponentActivity() {
                                                 preferences.edit().putInt("backStyle",it).apply()
                                             }
                                         }
+                                        Heading("Wi-Fi mirroring")
+                                        Toggle("Low delay",lowDelay) {
+                                            lowDelay=it
+                                            preferences.edit().putBoolean("lowDelay",it).apply()
+                                        }
+                                        Text("Uses more Wi-Fi bandwidth to reduce buffering. Turn off if video stutters. Applies on your next connection.",style=MaterialTheme.typography.bodyMedium)
                                         Heading("Diagnostics")
                                         Toggle("Show debug button",debug) {
                                             debug=it
@@ -288,7 +298,7 @@ class Main : ComponentActivity() {
             Heading(status)
             CardBlock {
                 when {
-                    current.liveTv -> Text("Screen only  ·  "+current.selected)
+                    current.liveTv -> Text("Screen only  ·  "+current.selected + if (current.lowDelay) "  ·  Low delay" else "")
                     current.paired -> Text(if (current.audio) "Screen and app audio" else "Screen only")
                     else -> {
                         Text(if (current.web) "Enter this address in the browser" else "Select your Pixel in Castify TV")

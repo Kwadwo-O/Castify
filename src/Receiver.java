@@ -15,7 +15,10 @@ final class Receiver implements Closeable {
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private final byte[] page;
     final boolean web;
-    volatile boolean audio, liveTv;
+    volatile boolean audio, liveTv, lowDelay;
+    private final ScreenTransport pacing = new ScreenTransport();
+    volatile String videoMime = "video/mpeg", playlistMime = "application/vnd.apple.mpegurl";
+    private volatile boolean connected;
     private volatile boolean inspected, requested;
     private final CountDownLatch videoRequest = new CountDownLatch(1);
     final LivePlaylist playlist = new LivePlaylist();
@@ -32,12 +35,13 @@ final class Receiver implements Closeable {
         if (playlistRead) return "The TV opened the playlist but didn’t start video.";
         if (requested) return "The TV requested video, but no frames were sent. Stop and retry sharing.";
         if (inspected) return "The TV checked the stream but didn’t request video. It may require a different format.";
-        return "The TV didn’t request video. Exit Screen Sharing on the TV, enable Content Sharing and retry from Home.";
+        if (connected) return "The TV connected but didn’t send a valid video request.";
+        return "No connection from the TV. Check whether Wi-Fi isolation or a VPN blocks connections to this phone.";
     }
     private final Set<Viewer> viewers = ConcurrentHashMap.newKeySet();
 
-    private static final class Viewer {
-        final BlockingQueue<byte[]> frames = new ArrayBlockingQueue<>(32);
+    private final class Viewer {
+        final BlockingQueue<byte[]> frames = new ArrayBlockingQueue<>(lowDelay ? 4 : 32);
         boolean waiting = true;
     }
 
@@ -45,12 +49,15 @@ final class Receiver implements Closeable {
 
     void sendVideo(byte[] frame, boolean key, long timestampUs) {
         if (!paired || playlistRead) playlist.append(frame,key,timestampUs);
+        if (viewers.isEmpty()) return;
+        if (lowDelay) frame = pacing.pace(frame,timestampUs);
         for (Viewer viewer : viewers) {
             if (viewer.waiting && !key) continue;
             viewer.waiting = false;
             if (!viewer.frames.offer(frame)) {
                 viewer.frames.clear();
-                viewer.waiting = true;
+                viewer.waiting = !key;
+                if (key) viewer.frames.offer(frame);
             }
         }
     }
@@ -63,7 +70,7 @@ final class Receiver implements Closeable {
             output.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(US_ASCII));
             return;
         }
-        String type = manifest ? "application/vnd.apple.mpegurl" : "video/mp2t";
+        String type = manifest ? playlistMime : "video/mp2t";
         output.write(("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Length: " + data.length
                 + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(US_ASCII));
         inspected = true;
@@ -103,12 +110,16 @@ final class Receiver implements Closeable {
             videoRequest.countDown();
         }
         OutputStream output = socket.getOutputStream();
-        output.write(("HTTP/1.1 200 OK\r\nContent-Type: video/mpeg\r\nConnection: close\r\n"
+        output.write(("HTTP/1.1 200 OK\r\nContent-Type: " + videoMime + "\r\nConnection: close\r\n"
                 + "Cache-Control: no-store\r\ntransferMode.dlna.org: Streaming\r\n"
                 + "contentFeatures.dlna.org: DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n\r\n").getBytes(US_ASCII));
-        CastLog.add(head ? "TV HEAD → 200 video/mpeg" : "TV GET → 200 video/mpeg");
+        CastLog.add((head ? "TV HEAD → 200 " : "TV GET → 200 ") + videoMime);
         inspected = true;
         if (head) return;
+        if (lowDelay) {
+            socket.setTcpNoDelay(true);
+            socket.setSendBufferSize(65536);
+        }
         Viewer viewer = new Viewer();
         viewers.add(viewer);
         try {
@@ -149,7 +160,10 @@ final class Receiver implements Closeable {
             while (!listener.isClosed()) {
                 try {
                     Socket client = listener.accept();
-                    if (liveTv && !paired && !playlistRead && client.getInetAddress().getHostAddress().equals(selected)) CastLog.add("TV connected to stream server");
+                    if (liveTv && !connected && client.getInetAddress().getHostAddress().equals(selected)) {
+                        connected = true;
+                        CastLog.add("TV connected to stream server");
+                    }
                     if (clients.size() >= 6 || listener.isClosed()) {
                         client.close();
                         continue;

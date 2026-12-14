@@ -79,7 +79,8 @@ public class Mirror extends Service {
             }, main);
             active = receiver;
             if (receiver.liveTv) {
-                CastLog.add("Starting H.264 · 720p · MPEG-TS");
+                receiver.lowDelay = intent.getBooleanExtra("lowDelay",false);
+                CastLog.add("Starting H.264 · 720p · MPEG-TS" + (receiver.lowDelay ? " · low delay" : ""));
                 encoder = new ScreenEncoder(receiver,() -> fail("Screen encoding stopped."));
                 display = projection.createVirtualDisplay("Castify",ScreenEncoder.WIDTH,ScreenEncoder.HEIGHT,
                         getResources().getDisplayMetrics().densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
@@ -88,8 +89,16 @@ public class Mirror extends Service {
                 receiver.start(this::stopSelf);
                 handoff = new Thread(() -> {
                     try {
+                        try (DatagramSocket route = new DatagramSocket()) {
+                            route.connect(InetAddress.getByName(receiver.selected),1900);
+                            CastLog.add(address.equals(route.getLocalAddress()) ? "TV route matches Wi-Fi address"
+                                    : "TV route differs from stream address · check VPN or multiple networks");
+                        } catch (IOException unavailable) {
+                            CastLog.add("TV route check unavailable");
+                        }
                         TvProtocol.mirror(receiver.selected,intent.getStringExtra("transport"),
-                                intent.getStringExtra("service"),receiver);
+                                intent.getStringExtra("service"),receiver,intent.getStringExtra("manager"),
+                                intent.getStringExtra("managerType"));
                     } catch (Exception error) {
                         if (receiver.streaming() || Thread.currentThread().isInterrupted()) return;
                         CastLog.add("Handoff failed · " + error.getClass().getSimpleName());

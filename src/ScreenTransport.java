@@ -7,6 +7,25 @@ final class ScreenTransport {
     private static final byte[] PAT = {0,-80,13,0,1,-63,0,0,0,1,-31,0};
     private static final byte[] PMT = {2,-80,18,0,1,-63,0,0,-31,1,-16,0,27,-31,1,-16,0};
     private static final byte[] ACCESS_DELIMITER = {0,0,0,1,9,-16};
+    private long previousUs = -1;
+
+    byte[] pace(byte[] frame, long timestampUs) {
+        long elapsed = Math.min(100000, timestampUs - previousUs);
+        boolean first = previousUs < 0;
+        previousUs = timestampUs;
+        if (first || elapsed <= 0) return frame;
+        int size = (int)(elapsed * 6 / 8 / 188) * 188;
+        if (size <= frame.length) return frame;
+        byte[] output = Arrays.copyOf(frame,size);
+        Arrays.fill(output,frame.length,size,(byte)0xff);
+        for (int offset = frame.length; offset < size; offset += 188) {
+            output[offset] = 0x47;
+            output[offset+1] = 0x1f;
+            output[offset+3] = 0x10;
+        }
+        return output;
+    }
+
     private int tables, sequence;
     private long lastTable = -9000;
 

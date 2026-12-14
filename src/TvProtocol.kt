@@ -15,7 +15,8 @@ class TvError(val kind: Kind, message: String, val status: Int? = null, cause: T
 
 @ConsistentCopyVisibility
 data class TvDevice internal constructor(
-    val host: String, val friendlyName: String, val transport: URI, val serviceType: String
+    val host: String, val friendlyName: String, val transport: URI, val serviceType: String,
+    val manager: URI? = null, val managerType: String? = null
 )
 
 internal object TvProtocol {
@@ -100,26 +101,62 @@ internal object TvProtocol {
             it.value("serviceType").matches(Regex("urn:schemas-upnp-org:service:AVTransport:[0-9]+"))
         }
         val control = transport?.value("controlURL")?.takeIf { it.isNotBlank() } ?: return null
-        return TvDevice(host,root.value("friendlyName").ifBlank { host },endpoint(host,base,control),transport.value("serviceType"))
+        val manager = (0 until services.length).map { services.item(it) as Element }.firstOrNull {
+            it.value("serviceType").matches(Regex("urn:schemas-upnp-org:service:ConnectionManager:[0-9]+"))
+        }
+        val managerUri = try {
+            manager?.value("controlURL")?.takeIf { it.isNotEmpty() }?.let { endpoint(host,base,it) }
+        } catch (_: TvError) { null }
+        return TvDevice(host,root.value("friendlyName").ifBlank { host },endpoint(host,base,control),
+            transport.value("serviceType"),managerUri,manager?.value("serviceType"))
     }
 
     private fun escape(text: String) = text.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
         .replace("\"","&quot;").replace("'","&apos;")
 
     private fun soap(tv: TvDevice, action: String, args: String = ""): String {
-        val uri = tv.transport
-        val service = tv.serviceType
+        val capabilities = action == "GetProtocolInfo"
+        val uri = if (capabilities) requireNotNull(tv.manager) else tv.transport
+        val service = if (capabilities) requireNotNull(tv.managerType) else tv.serviceType
+        val instance = if (capabilities) "" else "<InstanceID>0</InstanceID>"
         val envelope = """<?xml version="1.0" encoding="UTF-8"?>
             <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-              <s:Body><u:$action xmlns:u="$service"><InstanceID>0</InstanceID>$args</u:$action></s:Body>
+              <s:Body><u:$action xmlns:u="$service">$instance$args</u:$action></s:Body>
             </s:Envelope>""".trimIndent()
         CastLog.add("→ $action")
         return request(endpoint(tv.host,uri,uri.toString()),"POST",envelope,"$service#$action")
     }
 
-    @JvmStatic fun mirror(host:String, control:String, service:String, receiver:Receiver) {
-        val tv = TvDevice(host,host,URI.create(control),service)
-        setStream(tv,receiver.streamUrl(),"video/mpeg")
+    private fun formats(tv: TvDevice): Set<String> {
+        if (tv.manager == null || tv.managerType == null) {
+            CastLog.add("TV did not advertise ConnectionManager")
+            return emptySet()
+        }
+        return try {
+            val sink = xml(soap(tv,"GetProtocolInfo")).value("Sink")
+            val types = sink.split(',').mapNotNull { entry ->
+                val fields = entry.trim().lowercase().split(':',limit=4)
+                if (fields.size == 4 && fields[0] == "http-get") fields[2].substringBefore(';') else null
+            }.toSet()
+            val relevant = types.filter { it.startsWith("video/") || it.contains("mpegurl") || it == "*" }
+            CastLog.add("TV HTTP formats · " + relevant.joinToString().take(240).ifEmpty { "none listed" })
+            types
+        } catch (_: IOException) {
+            CastLog.add("TV format query unavailable")
+            emptySet()
+        }
+    }
+
+    @JvmStatic fun mirror(host:String, control:String, service:String, receiver:Receiver, manager:String?, managerType:String?) {
+        val tv = TvDevice(host,host,URI.create(control),service,manager?.let { URI.create(it) },managerType)
+        val types = formats(tv)
+        if (Thread.currentThread().isInterrupted) return
+        receiver.videoMime = listOf("video/mp2t","video/mpegts","video/mpeg").firstOrNull { it in types } ?: "video/mpeg"
+        receiver.playlistMime = listOf("application/vnd.apple.mpegurl","application/x-mpegurl","audio/mpegurl")
+            .firstOrNull { it in types } ?: "application/vnd.apple.mpegurl"
+        CastLog.add("Live video · " + receiver.videoMime)
+        receiver.lastRequest = System.nanoTime()
+        setStream(tv,receiver.streamUrl(),receiver.videoMime)
         startIfNeeded(tv,receiver)
         if (receiver.awaitRequest(3000) || Thread.currentThread().isInterrupted) return
         try {
@@ -138,7 +175,7 @@ internal object TvProtocol {
         if (receiver.awaitRequest(0) || Thread.currentThread().isInterrupted) return
         CastLog.add("No video request · trying live HLS")
         receiver.lastRequest = System.nanoTime()
-        setStream(tv,receiver.playlistUrl(),"application/vnd.apple.mpegurl")
+        setStream(tv,receiver.playlistUrl(),receiver.playlistMime)
         startIfNeeded(tv,receiver)
     }
 
@@ -153,14 +190,15 @@ internal object TvProtocol {
     private fun startIfNeeded(tv:TvDevice, receiver:Receiver) {
         for (attempt in 0..3) {
             if (Thread.currentThread().isInterrupted) return
-            val state = try {
-                xml(soap(tv,"GetTransportInfo")).value("CurrentTransportState")
+            val info = try {
+                xml(soap(tv,"GetTransportInfo"))
             } catch (_: IOException) {
                 CastLog.add("Playback state unavailable")
                 break
             }
+            val state = info.value("CurrentTransportState")
             if (state.isEmpty()) break
-            CastLog.add("TV state · " + state.take(40))
+            CastLog.add("TV state · " + state.take(40) + " · " + info.value("CurrentTransportStatus").take(32).ifBlank { "status unknown" })
             if (state == "PLAYING") {
                 if (receiver.awaitRequest(1500) || receiver.streaming()) return
                 CastLog.add("PLAYING without video request · sending Play")
