@@ -181,8 +181,9 @@ public class Mirror extends Service {
 
     private void monitor() {
         long idle = (System.nanoTime() - receiver.lastRequest) / 1000000000L;
-        if (!address.equals(wifi(this)) || idle > (receiver.paired || receiver.liveTv ? 20 : 300)) {
-            if (receiver.liveTv) failure = "The TV stopped receiving the stream. Check Wi-Fi and live MPEG-TS support.";
+        boolean disconnected = !address.equals(wifi(this));
+        if (disconnected || idle > (receiver.paired || receiver.liveTv ? 20 : 300)) {
+            if (receiver.liveTv) failure = disconnected ? "Wi-Fi changed or disconnected. Reconnect and try again." : receiver.timeoutMessage();
             stopSelf();
             return;
         }

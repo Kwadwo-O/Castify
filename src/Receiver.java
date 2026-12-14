@@ -16,6 +16,14 @@ final class Receiver implements Closeable {
     private final byte[] page;
     final boolean web;
     volatile boolean audio, liveTv;
+    private volatile boolean inspected, requested;
+
+    String timeoutMessage() {
+        if (paired) return "Video started sending, then stalled. Check the TV and Wi-Fi connection.";
+        if (requested) return "The TV requested video, but no frames were sent. Stop and retry sharing.";
+        if (inspected) return "The TV checked the stream but didn’t request video. It may require a different format.";
+        return "The TV didn’t request video. Return to the TV home screen, check Content Sharing and retry.";
+    }
     private final Set<Viewer> viewers = ConcurrentHashMap.newKeySet();
 
     private static final class Viewer {
@@ -45,7 +53,9 @@ final class Receiver implements Closeable {
                 + "Cache-Control: no-store\r\ntransferMode.dlna.org: Streaming\r\n"
                 + "contentFeatures.dlna.org: DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n\r\n").getBytes(US_ASCII));
         CastLog.add(head ? "TV HEAD → 200 video/mpeg" : "TV GET → 200 video/mpeg");
+        inspected = true;
         if (head) return;
+        requested = true;
         Viewer viewer = new Viewer();
         viewers.add(viewer);
         try {

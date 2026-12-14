@@ -124,6 +124,20 @@ internal object TvProtocol {
             <item id="1" parentID="0" restricted="1"><dc:title>Castify screen</dc:title><upnp:class>object.item.videoItem</upnp:class>
             <res protocolInfo="http-get:*:video/mpeg:*">$encoded</res></item></DIDL-Lite>"""
         soap(tv,"SetAVTransportURI","<CurrentURI>$encoded</CurrentURI><CurrentURIMetaData>${escape(metadata)}</CurrentURIMetaData>")
+        for (attempt in 0..3) {
+            if (Thread.currentThread().isInterrupted) return
+            val state = try {
+                xml(soap(tv,"GetTransportInfo")).value("CurrentTransportState")
+            } catch (_: IOException) {
+                CastLog.add("Playback state unavailable")
+                break
+            }
+            if (state.isEmpty()) break
+            CastLog.add("TV state · " + state.take(40))
+            if (state == "PLAYING") return
+            if (state != "TRANSITIONING" && state != "NO_MEDIA_PRESENT") break
+            if (attempt < 3) Thread.sleep(500)
+        }
         if (Thread.currentThread().isInterrupted) return
         try {
             soap(tv,"Play","<Speed>1</Speed>")
