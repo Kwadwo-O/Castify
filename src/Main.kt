@@ -9,16 +9,19 @@ import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -106,48 +109,76 @@ class Main : ComponentActivity() {
             }
             MaterialExpressiveTheme(colorScheme = colors, shapes = Shapes(large=shape,extraLarge=shape), motionScheme = MotionScheme.expressive()) {
                 if (debug && showOutput) DebugPanel { showOutput=false }
-                BackHandler(settings) { settings = false }
-                Surface(Modifier.fillMaxSize()) {
-                    AnimatedContent(settings, transitionSpec = {
-                        val direction = if (targetState) 1 else -1
-                        (slideInHorizontally { direction * it / 5 } + fadeIn()) togetherWith
-                            (slideOutHorizontally { -direction * it / 5 } + fadeOut())
-                    },label="Settings") { editing ->
-                        Column(Modifier.safeDrawingPadding().widthIn(max=600.dp).fillMaxWidth()
-                            .verticalScroll(rememberScrollState()).padding(if (compact) 12.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
-                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                if (editing) IconButton(onClick={ settings=false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back") }
-                                else Icon(painterResource(R.drawable.relay),null,Modifier.size(42.dp),tint=colors.primary)
-                                Text(if (editing) "Settings" else "Castify",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                                if (!editing && debug) TextButton(onClick={ showOutput=true }) { Text("Debug") }
-                                if (!editing) FilledTonalIconButton(onClick={settings=true}) { Icon(Icons.Default.Settings,"Settings") }
+                var drag by remember { mutableStateOf<Float?>(null) }
+                var direction by remember { mutableFloatStateOf(1f) }
+                PredictiveBackHandler(enabled=settings && !showOutput) { events ->
+                    try {
+                        events.collect { event ->
+                            direction = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                            drag = event.progress
+                        }
+                        settings=false
+                    } finally {
+                        drag=null
+                    }
+                }
+                val progress by animateFloatAsState(drag ?: if (settings) 0f else 1f,
+                    animationSpec=MaterialTheme.motionScheme.fastSpatialSpec(),label="Back gesture")
+                Box(Modifier.fillMaxSize().background(colors.surface)) {
+                    for (editing in listOf(false,true)) {
+                        if (editing && !settings && progress >= 1f) continue
+                        key(editing) {
+                            val layer = if (!editing) {
+                                if (settings) Modifier.clearAndSetSemantics {} else Modifier
+                            } else Modifier.graphicsLayer {
+                                val amount = progress.coerceIn(0f,1f)
+                                cameraDistance = 16f * density
+                                rotationY = -direction * amount * 14f
+                                translationX = direction * amount * size.width * 0.42f
+                                scaleX = 1f - amount * 0.12f
+                                scaleY = scaleX
+                                alpha = ((1f - amount) * 2f).coerceIn(0f,1f)
+                                this.shape = RoundedCornerShape((amount * 32).dp)
+                                clip = true
                             }
-                            if (editing) {
-                                Heading("Appearance")
-                                Choices("Theme",listOf("System","Light","Dark","Pure black"),theme) {
-                                    theme=it
-                                    preferences.edit().putInt("theme",it).apply()
+                            Surface(layer.fillMaxSize()) {
+                                Column(Modifier.safeDrawingPadding().widthIn(max=600.dp).fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()).padding(if (compact) 12.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
+                                    Row(verticalAlignment=Alignment.CenterVertically) {
+                                        if (editing) IconButton(onClick={ settings=false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back") }
+                                        else Icon(painterResource(R.drawable.relay),null,Modifier.size(42.dp),tint=colors.primary)
+                                        Text(if (editing) "Settings" else "Castify",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                                        if (!editing && debug) TextButton(onClick={ showOutput=true }) { Text("Debug") }
+                                        if (!editing) FilledTonalIconButton(onClick={direction=1f; settings=true}) { Icon(Icons.Default.Settings,"Settings") }
+                                    }
+                                    if (editing) {
+                                        Heading("Appearance")
+                                        Choices("Theme",listOf("System","Light","Dark","Pure black"),theme) {
+                                            theme=it
+                                            preferences.edit().putInt("theme",it).apply()
+                                        }
+                                        PalettePicker(palettes,palette) {
+                                            palette=it
+                                            preferences.edit().putInt("palette",it).apply()
+                                        }
+                                        Choices("Card corners",listOf("Subtle","Soft","Round"),corners) {
+                                            corners=it
+                                            preferences.edit().putInt("corners",it).apply()
+                                        }
+                                        Toggle("Compact spacing",compact) {
+                                            compact=it
+                                            preferences.edit().putBoolean("compact",it).apply()
+                                        }
+                                        Heading("Diagnostics")
+                                        Toggle("Show debug button",debug) {
+                                            debug=it
+                                            CastLog.enable(it)
+                                            preferences.edit().putBoolean("debug",it).apply()
+                                        }
+                                        Text("Open Debug on the home screen to see TV commands and replies. Turning this off clears the in-memory log.",style=MaterialTheme.typography.bodyMedium)
+                                    } else Home(!settings)
                                 }
-                                PalettePicker(palettes,palette) {
-                                    palette=it
-                                    preferences.edit().putInt("palette",it).apply()
-                                }
-                                Choices("Card corners",listOf("Subtle","Soft","Round"),corners) {
-                                    corners=it
-                                    preferences.edit().putInt("corners",it).apply()
-                                }
-                                Toggle("Compact spacing",compact) {
-                                    compact=it
-                                    preferences.edit().putBoolean("compact",it).apply()
-                                }
-                                Heading("Diagnostics")
-                                Toggle("Show debug button",debug) {
-                                    debug=it
-                                    CastLog.enable(it)
-                                    preferences.edit().putBoolean("debug",it).apply()
-                                }
-                                Text("Open Debug on the home screen to see TV commands and replies. Turning this off clears the in-memory log.",style=MaterialTheme.typography.bodyMedium)
-                            } else Home()
+                            }
                         }
                     }
                 }
@@ -205,7 +236,7 @@ class Main : ComponentActivity() {
             onSurface=Color(0xff161e1c),surfaceContainer=Color(0xffe7efec),surfaceContainerHigh=Color(0xffdfeae6))
     }
 
-    @Composable private fun Home() {
+    @Composable private fun Home(visible:Boolean) {
         val controller = remember { TvController(this) { start(false,it) } }
         DisposableEffect(controller) { onDispose { controller.close() } }
         var session by remember { mutableStateOf(Mirror.active) }
@@ -254,8 +285,8 @@ class Main : ComponentActivity() {
         val devices by controller.devices.collectAsState()
         val scanning by controller.scanning.collectAsState()
         val error by controller.discoveryError.collectAsState()
-        DisposableEffect(wifi,resumed) {
-            if (resumed) controller.discoverTvs()
+        DisposableEffect(wifi,resumed,visible) {
+            if (visible && resumed) controller.discoverTvs()
             onDispose { controller.stopDiscovery() }
         }
         CardBlock {

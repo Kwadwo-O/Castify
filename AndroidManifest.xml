@@ -10,7 +10,7 @@
         <intent><action android:name="android.settings.WIFI_DISPLAY_SETTINGS"/></intent>
         <intent><action android:name="android.settings.CAST_SETTINGS"/></intent>
     </queries>
-    <application android:usesCleartextTraffic="true" android:label="Castify" android:icon="@drawable/relay" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
+    <application android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="true" android:label="Castify" android:icon="@drawable/relay" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
         <activity android:name=".Main" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
