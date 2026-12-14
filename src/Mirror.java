@@ -62,6 +62,7 @@ public class Mirror extends Service {
             address = wifi(this);
             if (address == null) throw new IOException();
             receiver = new Receiver(address, intent.getBooleanExtra("web",false) ? page.readAllBytes() : null);
+            receiver.selected = intent.getStringExtra("selected");
             worker.start();
             projection = getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,
                     intent.getParcelableExtra("consent", Intent.class));

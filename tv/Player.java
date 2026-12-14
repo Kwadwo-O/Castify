@@ -19,6 +19,7 @@ public class Player extends Activity implements NsdManager.DiscoveryListener {
     private LinearLayout phones;
     private volatile int generation;
     private boolean discovering;
+    private NsdManager.RegistrationListener registration;
 
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -74,11 +75,27 @@ public class Player extends Activity implements NsdManager.DiscoveryListener {
         try {
             getSystemService(NsdManager.class).discoverServices("_castify._tcp.",NsdManager.PROTOCOL_DNS_SD,this);
             discovering = true;
+            NsdServiceInfo tv = new NsdServiceInfo();
+            tv.setServiceName(android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
+            tv.setServiceType("_castify-tv._tcp.");
+            tv.setPort(8080);
+            registration = new NsdManager.RegistrationListener() {
+                public void onServiceRegistered(NsdServiceInfo info) {}
+                public void onServiceUnregistered(NsdServiceInfo info) {}
+                public void onRegistrationFailed(NsdServiceInfo info,int error) {}
+                public void onUnregistrationFailed(NsdServiceInfo info,int error) {}
+            };
+            getSystemService(NsdManager.class).registerService(tv,NsdManager.PROTOCOL_DNS_SD,registration);
         } catch (RuntimeException ignored) {}
     }
 
     protected void onStop() {
         generation++;
+        if (registration != null) {
+            try { getSystemService(NsdManager.class).unregisterService(registration); }
+            catch (IllegalArgumentException ignored) {}
+            registration = null;
+        }
         if (discovering) {
             try { getSystemService(NsdManager.class).stopServiceDiscovery(this); }
             catch (IllegalArgumentException ignored) {}

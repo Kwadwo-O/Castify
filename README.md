@@ -4,10 +4,18 @@ Castify is a Pixel screen-casting app that sends the phone display directly over
 
 ## Downloads
 
-For browser-free casting, install both apps from the [v1.1 release](https://github.com/Kwadwo-O/Castify/releases/tag/v1.1). Web Cast only needs the phone app.
+For browser-free casting on Android TV, install both apps from the [latest release](https://github.com/Kwadwo-O/Castify/releases/latest). Web Cast only needs the phone app.
 
-- [Download Castify for Pixel](https://github.com/Kwadwo-O/Castify/releases/download/v1.1/Castify.apk) · Android 14 or later
-- [Download Castify TV](https://github.com/Kwadwo-O/Castify/releases/download/v1.1/Castify-TV.apk) · Android TV or Google TV 8 or later
+- [Download Castify for Pixel](https://github.com/Kwadwo-O/Castify/releases/latest/download/Castify.apk) · Android 14 or later
+- [Download Castify TV](https://github.com/Kwadwo-O/Castify/releases/latest/download/Castify-TV.apk) · Android TV or Google TV 8 or later
+
+## Hisense VIDAA and nearby TVs
+
+Connect both devices to the same Wi-Fi. Enable Content Sharing on VIDAA if available and tap **Refresh TVs** on your Pixel. Look for the TV name or **Media TV** with its IP address. Castify checks for AirPlay, DLNA renderer and DIAL advertisements. Other media devices can also appear.
+
+VIDAA needs **Web Cast** for screen mirroring. Select the row or start Web Cast directly if the TV is missing. Enter the displayed address in the TV browser. Discovery alone does not enable native mirroring.
+
+On Android TV, open Castify TV 1.2 first. Selecting its **Pair** row on the Pixel limits pairing to that TV’s IP address.
 
 The Web Cast option remains available for TVs that cannot install Castify TV. It runs a small local receiver on the Pixel and uses the TV browser as an optional fallback.
 

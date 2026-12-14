@@ -18,6 +18,8 @@ public class Main extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private String state = "";
     private boolean web, audio;
+    private Nearby nearby;
+    private String selected;
 
     private int dp(int size) { return Math.round(size * getResources().getDisplayMetrics().density); }
     private int tone(int light, int night) { return getColor(dark ? night : light); }
@@ -56,6 +58,7 @@ public class Main extends Activity {
         if (saved != null) {
             web = saved.getBoolean("web");
             audio = saved.getBoolean("audio");
+            selected = saved.getString("selected");
         }
         dark = getResources().getConfiguration().isNightModeActive();
         ink = tone(system_neutral1_900,system_neutral1_50);
@@ -79,7 +82,12 @@ public class Main extends Activity {
     }
 
     protected void onResume() { super.onResume(); update(); }
-    protected void onPause() { handler.removeCallbacksAndMessages(null); super.onPause(); }
+    protected void onPause() {
+        handler.removeCallbacksAndMessages(null);
+        if (nearby != null) nearby.close();
+        state = "";
+        super.onPause();
+    }
 
     private void update() {
         Receiver session = Mirror.active;
@@ -94,6 +102,7 @@ public class Main extends Activity {
     }
 
     private void render(Receiver session, boolean live, boolean wifi) {
+        if (nearby != null) nearby.close();
         column.removeAllViews();
         label(column,"Castify",44,ink,true,0).setAccessibilityHeading(true);
         LinearLayout hero = panel(container,40,20);
@@ -109,6 +118,15 @@ public class Main extends Activity {
         label(hero,live ? (session.audio ? "Screen and app audio" : "Screen only") : session != null ? "Enter this code on your TV" : "Android TV  •  Google TV",16,ink,false,4);
         if (session != null && !live) label(hero,session.pin,38,primary,true,6).setLetterSpacing(.12f);
         if (session == null) {
+            if (wifi) {
+                LinearLayout list = panel(surface,28,12);
+                label(list,"Nearby TVs",20,ink,true,0);
+                nearby = new Nearby(this,list,ip -> { selected = ip; begin(ip == null); });
+                Button refresh = new Button(this);
+                refresh.setText("Refresh TVs");
+                refresh.setOnClickListener(view -> state = "");
+                column.addView(refresh);
+            }
             Switch sound = new Switch(this);
             sound.setText("Share app audio");
             sound.setTextSize(17);
@@ -129,7 +147,7 @@ public class Main extends Activity {
         action.setOnClickListener(view -> {
             if (session != null) stopService(new Intent(this,Mirror.class));
             else if (!wifi) startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));
-            else begin(false);
+            else { selected = null; begin(false); }
         });
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1,-2);
         layout.topMargin = dp(14);
@@ -141,7 +159,7 @@ public class Main extends Activity {
             browser.setTextColor(primary);
             browser.setMinHeight(dp(56));
             browser.setBackground(shape(surface,32));
-            browser.setOnClickListener(view -> begin(true));
+            browser.setOnClickListener(view -> { selected = null; begin(true); });
             column.addView(browser,new LinearLayout.LayoutParams(layout));
         }
         LinearLayout steps = panel(surface,28,22);
@@ -169,6 +187,7 @@ public class Main extends Activity {
     protected void onSaveInstanceState(Bundle saved) {
         saved.putBoolean("web",web);
         saved.putBoolean("audio",audio);
+        saved.putString("selected",selected);
         super.onSaveInstanceState(saved);
     }
 
@@ -195,6 +214,6 @@ public class Main extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
         if (request == 1 && result == RESULT_OK && data != null)
-            startForegroundService(new Intent(this,Mirror.class).putExtra("consent",data).putExtra("web",web).putExtra("audio",audio));
+            startForegroundService(new Intent(this,Mirror.class).putExtra("consent",data).putExtra("web",web).putExtra("audio",audio).putExtra("selected",selected));
     }
 }

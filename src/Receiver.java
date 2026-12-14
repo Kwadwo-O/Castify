@@ -18,6 +18,7 @@ final class Receiver implements Closeable {
     volatile boolean audio;
     final BlockingQueue<byte[]> samples = new ArrayBlockingQueue<>(4);
     private volatile InetAddress peer;
+    volatile String selected;
     private int attempts;
     volatile boolean paired;
     volatile byte[] frame;
@@ -50,6 +51,7 @@ final class Receiver implements Closeable {
     }
 
     private synchronized String pair(String input, InetAddress client) {
+        if (selected != null && !selected.equals(client.getHostAddress())) return "Choose this TV on your phone first.";
         if (paired) return "Already paired. Restart sharing on your phone.";
         if (attempts >= 5) return "Too many attempts. Restart sharing on your phone.";
         attempts++;
