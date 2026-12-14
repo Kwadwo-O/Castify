@@ -63,6 +63,7 @@ class Main : ComponentActivity() {
             putBoolean("web",web)
             putBoolean("audio",audio)
             if (tv != null) {
+                putBoolean("boost",preferences.getBoolean("boost",false))
                 putBoolean("lowDelay",preferences.getBoolean("lowDelay",true))
                 putString("selected",tv.host)
                 putString("transport",tv.transport.toString())
@@ -89,6 +90,7 @@ class Main : ComponentActivity() {
         setContent {
             var theme by remember { mutableStateOf(preferences.getInt("theme",0)) }
             var palette by remember { mutableStateOf(preferences.getInt("palette",0)) }
+            var boost by remember { mutableStateOf(preferences.getBoolean("boost",false)) }
             var lowDelay by remember { mutableStateOf(preferences.getBoolean("lowDelay",true)) }
             var debug by remember { mutableStateOf(preferences.getBoolean("debug",false)) }
             var showOutput by rememberSaveable { mutableStateOf(false) }
@@ -205,6 +207,13 @@ class Main : ComponentActivity() {
                                             preferences.edit().putBoolean("lowDelay",it).apply()
                                         }
                                         Text("Uses more Wi-Fi bandwidth to reduce buffering. Turn off if video stutters. Applies on your next connection.",style=MaterialTheme.typography.bodyMedium)
+                                        if (lowDelay) {
+                                            Toggle("High bandwidth",boost) {
+                                                boost=it
+                                                preferences.edit().putBoolean("boost",it).apply()
+                                            }
+                                            Text("Try 32 Mbps on fast Wi-Fi. This may reduce TV buffering. Reconnect to apply.",style=MaterialTheme.typography.bodyMedium)
+                                        }
                                         Heading("Diagnostics")
                                         Toggle("Show debug button",debug) {
                                             debug=it

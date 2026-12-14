@@ -80,6 +80,7 @@ public class Mirror extends Service {
             active = receiver;
             if (receiver.liveTv) {
                 receiver.lowDelay = intent.getBooleanExtra("lowDelay",false);
+                receiver.configurePadding(intent.getBooleanExtra("boost",false));
                 CastLog.add("Starting H.264 · 720p · MPEG-TS" + (receiver.lowDelay ? " · low delay" : ""));
                 encoder = new ScreenEncoder(receiver,() -> fail("Screen encoding stopped."));
                 display = projection.createVirtualDisplay("Castify",ScreenEncoder.WIDTH,ScreenEncoder.HEIGHT,

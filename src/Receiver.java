@@ -41,6 +41,11 @@ final class Receiver implements Closeable {
     private final Set<Viewer> viewers = ConcurrentHashMap.newKeySet();
 
     private volatile int paddingMbps = 16;
+    void configurePadding(boolean boost) {
+        paddingMbps = boost ? 32 : 16;
+        if (lowDelay) CastLog.add("Direct stream target · " + paddingMbps + " Mbps");
+    }
+
     private record VideoFrame(byte[] data, long queuedAt) {}
 
     private final class Viewer {
@@ -127,7 +132,7 @@ final class Receiver implements Closeable {
         }
         Viewer viewer = new Viewer();
         viewers.add(viewer);
-        long reportAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        long windowStart = System.nanoTime(), bytesSent = 0;
         long maxQueue = 0, maxWrite = 0;
         int slowWrites = 0;
         try {
@@ -136,18 +141,26 @@ final class Receiver implements Closeable {
                 if (frame == null || frame.data.length == 0) return;
                 long before = System.nanoTime();
                 output.write(frame.data);
+                bytesSent += frame.data.length;
                 long now = System.nanoTime();
                 long writeMs = TimeUnit.NANOSECONDS.toMillis(now - before);
                 maxWrite = Math.max(maxWrite,writeMs);
                 maxQueue = Math.max(maxQueue,TimeUnit.NANOSECONDS.toMillis(before - frame.queuedAt));
                 if (lowDelay && paddingMbps > 0 && writeMs >= 60 && ++slowWrites >= 3) {
-                    paddingMbps = paddingMbps == 16 ? 6 : 0;
+                    paddingMbps = switch (paddingMbps) {
+                        case 32 -> 16;
+                        case 16 -> 6;
+                        default -> 0;
+                    };
                     slowWrites = 0;
                     CastLog.add("Slow TV writes · padding target reduced to " + paddingMbps + " Mbps");
                 }
-                if (now >= reportAt) {
+                if (now - windowStart >= TimeUnit.SECONDS.toNanos(5)) {
                     CastLog.add("Phone peak · queue " + maxQueue + " ms · socket write " + maxWrite + " ms");
-                    reportAt = now + TimeUnit.SECONDS.toNanos(5);
+                    long rate = Math.round(bytesSent * 8000.0 / (now - windowStart));
+                    CastLog.add("Direct stream · " + rate + " Mbps average");
+                    windowStart = now;
+                    bytesSent = 0;
                     maxQueue = maxWrite = slowWrites = 0;
                 }
                 if (!paired) CastLog.add("First video data sent");
